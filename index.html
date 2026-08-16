@@ -188,6 +188,11 @@ body.resting .body{padding-bottom:calc(var(--safe-b) + 190px)}
 .sug b{font-size:13px;color:var(--accent);font-weight:600}
 .sug.dl b{color:var(--warn)}
 .sug p{margin:4px 0 0;font-size:12px;color:var(--text-2);line-height:1.5}
+/* 停滞·换刺激：和减载共用警告色，但不是同一件事 —— 减载要你降重量，换刺激不动重量 */
+.sug.st{background:rgba(251,191,36,.06);border-left-color:var(--warn)}
+.sug.st b{color:var(--warn)}
+/* 「已经 N 次 · N 天没变化」—— 让用户知道 App 记得自己上次说过同样的话 */
+.sug .stuck{margin-top:6px;font-size:11px;color:var(--warn);opacity:.9}
 
 /* 第 6 列是纯间隔：把删除的 × 和打勾的 ✓ 隔开，避免误触删掉已完成的组
    （✓ 右边缘到 × 左边缘约 26px，原来只有 6px） */
@@ -1084,10 +1089,24 @@ function detectStall(history, ex, bodyWeight, opts) {
  *   1. 没有历史        → 起始试重
  *   2. 做满上限 + RPE 有余量 + 能加铁片 → 加重      ← 达到加重条件的人永远不会看到减载
  *   3. 做满上限 + 加不了铁片（纯自重）  → 换更难的变式 / 加时长
- *   4. 真停滞（4 次 + 2 周 + 双路都没进展） → 减载
+ *   4. 真停滞（4 次 + 2 周 + 双路都没进展） → 减载(成绩在掉) / 换刺激(持平)
  *   5. 做满上限但 RPE 顶到力竭 → 同重量巩固
  *   6. 落在区间内      → 加次数 / 加时长
  *   7. 低于区间下限    → 退一档
+ *
+ * 第 4 条的位置是这一版的关键修正。上一版把它压在第 6 条之后，
+ * 结果「只要还落在目标区间内就永远走不到停滞分支」——
+ * 实测 70 个动作各造一份「8 次 / 28 天 / 纹丝不动」的记录：detectStall 判停滞 70/70，
+ * 训练页却 70/70 都在喊「加次数」，减载 0/70。数据页说「先减载」、训练页说「加次数」，
+ * 同一天对同一个动作说两句相反的话。现在停滞排在「加次数」之前、仍排在「加重」之后 ——
+ * 「上次做满上限还有余量」的人依旧永远收不到减载，这是上一版修对了的地方，必须保住。
+ *
+ * 停滞不再一律喊减载，按趋势分两种措辞：
+ *   trendPct < -3%（成绩在掉） → deload      降到 90% 重量，做满区间上限
+ *   trendPct 约等于 0（纯持平） → stall-shift 不减重，换变式 / 加 1 组 / 主动减载一周
+ *
+ * 返回值一律带 stall 字段（detectStall 的完整结果），供 UI 显示「已经 N 天 / N 次没变化」，
+ * 也方便断言。stall-shift 另带 alt.deloadWeight / alt.addSet，给 UI 做一键操作。
  *
  * @param opts.bodyWeight 用户体重 kg（自重动作折算有效负荷用）
  * @param opts.targetSets 目标组数
@@ -1114,15 +1133,21 @@ function suggestNext(exercise, history, opts) {
   const last = (history || []).map(h => ({ date: h.date, sets: workingSets(h.sets) }))
                               .filter(h => h.sets.length > 0)[0];
 
+  // 停滞判定提前到这里算一次：既要在第 4 条分支里用，也要挂在每一条建议的返回值上，
+  // 让 UI 能说出「这句话我已经连着说了 N 次 / N 天了」。
+  // history 上限 6 条，这一次调用的开销可以忽略。
+  const stall = detectStall(history, ex, bw);
+  const out = o => { o.stall = stall; return o; };
+
   /* ---- 1. 首次 ---- */
   if (!last) {
-    return {
+    return out({
       action: 'start', weight: 0, reps: range[0], sets: targetSets, unit: U,
       title: '首次训练',
       reason: bodyw
         ? '还没有该动作的记录。先纯自重做 1 组看能标准完成多少' + U + '，把它当作起点，感觉留 2-3 ' + U + '储备。'
         : '还没有该动作的记录。先用能标准完成 ' + range[1] + ' ' + U + '的重量做 1 组试重，把它当作起始重量，感觉留 2-3 ' + U + '储备。'
-    };
+    });
   }
 
   const sets = last.sets;
@@ -1142,96 +1167,122 @@ function suggestNext(exercise, history, opts) {
   /* ---- 2. 做满上限且还有余量 → 加重（优先级最高，绝不会被减载抢走）---- */
   if (loadable && minReps >= range[1] && rpeHasRoom) {
     const nw = Math.round((topWeight + inc) * 2) / 2;
-    return {
+    return out({
       action: 'weight-up', weight: nw, reps: range[0], sets: targetSets, unit: U,
       title: bodyw ? '可以加负重' : '可以加重',
       reason: '上次 ' + loadNow + ' 每组都做到了 ' + range[1] + ' ' + U +
               (avgRpe ? '（平均 RPE ' + Math.round(avgRpe * 10) / 10 + '，仍有余量）' : '') +
               '，' + addLoadText(nw) + '，从 ' + range[0] + ' ' + U + '重新往上爬。'
-    };
+    });
   }
 
   /* ---- 3. 做满上限但加不了铁片 → 换变式 / 继续加量 ---- */
   if (!loadable && minReps >= range[1]) {
     const target = minReps + bigStep;
-    return {
+    return out({
       action: 'progress-variation', weight: topWeight, reps: target, sets: targetSets, unit: U,
       title: '该换更难的变式了',
       reason: '上次已经做满 ' + minReps + ' ' + U + '，这个动作加不了铁片，靠堆量收益越来越低。' +
               (ex.progressTip ? ex.progressTip : '换一个更难的变式，或者想办法加上负重。') +
               '暂时不换的话，这次做 ' + target + ' ' + U + '。'
-    };
+    });
   }
 
-  /* ---- 4. 做满上限但顶到力竭 → 巩固 ---- */
+  /* ---- 4. 真停滞 → 减载（成绩在掉）/ 换刺激（持平）----
+     位置在「加重」之后、「加次数」之前。
+     · 排在加重之后：上次做满上限还有余量的人，永远不会被劝减重量（上一版修对的地方）。
+     · 排在加次数之前：卡在区间内纹丝不动的人，终于能被看见 —— 这是这一版修的地方。 */
+  if (stall.stalled) {
+    // 「已经 8 次 / 28 天没变化了」—— 让用户知道 App 记得自己上次说过什么
+    const stuckFor = '已经 ' + stall.sessions + ' 次训练 · ' + stall.spanDays + ' 天没变化';
+    const dropping = stall.trendPct < -3;
+    const underRange = minReps < range[0];
+    // 「持平就换刺激」的前提是「你还站在目标区间里」。连区间下限都够不到、而且还卡住了，
+    // 那不是刺激不够，是重量本来就偏大 —— 这种照旧走减载，别拿「换个变式」搪塞。
+    const why = dropping ? '，而且成绩在往下掉（' + stall.trendPct + '%）'
+                         : '，而且连区间下限 ' + range[0] + ' ' + U + '都没做到';
+
+    /* 4a. 成绩在往下掉 / 掉出区间下限 → 真减载。降到 90%，做满区间上限，1-2 周后再冲。 */
+    if (dropping || underRange) {
+      if (loadable && topWeight > 0) {
+        const dw = Math.round(topWeight * 0.9 / inc) * inc || topWeight * 0.9;
+        const dwr = Math.round(dw * 2) / 2;
+        return out({
+          action: 'deload', deload: true,
+          weight: dwr, reps: range[1], sets: targetSets, unit: U,
+          title: '建议减载',
+          reason: stuckFor + why + '。降到 ' + dwr + 'kg 做满 ' +
+                  range[1] + ' ' + U + '×' + targetSets + ' 组，用 1-2 周重新积累，再按原节奏冲。',
+          stallReason: stall.reason
+        });
+      }
+      // 纯自重、没法减铁片 —— 减量而不是减重
+      const dr = Math.max(range[0], Math.round(minReps * 0.85));
+      return out({
+        action: 'deload', deload: true,
+        weight: topWeight, reps: dr, sets: targetSets, unit: U,
+        title: '建议减量',
+        reason: stuckFor + why + '。这个动作加不了铁片，' +
+                '先把每组降到 ' + dr + ' ' + U + '、把动作质量做干净，1-2 周后再往上冲。',
+        stallReason: stall.reason
+      });
+    }
+
+    /* 4b. 成绩持平、次数也没涨 → 不减载，换刺激。
+       持平不是退步，先减载是过度处理；给三条能立刻执行的路，UI 上配一键操作。
+       weight / reps 保持原样，用户直接「套用」也不会把已填的重量改小。 */
+    const dwAlt = (loadable && topWeight > 0)
+      ? Math.round((Math.round(topWeight * 0.9 / inc) * inc || topWeight * 0.9) * 2) / 2 : 0;
+    return out({
+      action: 'stall-shift', weight: topWeight, reps: Math.max(minReps, range[0]), sets: targetSets, unit: U,
+      title: '换个刺激',
+      reason: (bodyw && !topWeight ? '纯自重' : loadNow) + ' ' + stuckFor +
+              '。可以换个变式、把组数加 1 组、或者主动减载一周' +
+              (dwAlt ? '（降到 ' + dwAlt + 'kg）' : '') + '，别在同一个刺激上继续耗。',
+      stallReason: stall.reason,
+      alt: { deloadWeight: dwAlt, deloadReps: range[1], addSets: 1 }
+    });
+  }
+
+  /* ---- 5. 做满上限但顶到力竭 → 巩固 ---- */
   if (minReps >= range[1]) {
-    return {
+    return out({
       action: 'hold', weight: topWeight, reps: range[1], sets: targetSets, unit: U,
       title: '巩固一次',
       reason: U + '数虽然做满了，但上次 RPE 平均 ' + Math.round(avgRpe * 10) / 10 +
               '（接近力竭）。同样的' + (bodyw ? '负重' : '重量') + '再做一次，把 RPE 压到 8 左右再加。'
-    };
+    });
   }
 
-  /* ---- 5. 区间内 → 加次数 / 加时长 ---- */
+  /* ---- 6. 区间内 → 加次数 / 加时长 ---- */
   if (minReps >= range[0]) {
     const target = Math.min(minReps + step, range[1]);
-    return {
+    return out({
       action: 'rep-up', weight: topWeight, reps: target, sets: targetSets, unit: U,
       title: timed ? '加时长' : '加次数',
       reason: keepText + '，本次目标每组 ' + target + ' ' + U + '（上次 ' + minReps + ' ' + U + '）。做满 ' +
               range[1] + ' ' + U + '再' +
               (loadable ? (bodyw ? '加 ' + inc + 'kg 负重。' : '加重到 ' + (Math.round((topWeight + inc) * 2) / 2) + 'kg。')
                         : '换更难的变式。')
-    };
-  }
-
-  /* ---- 6. 真停滞 → 减载 ----
-     按要求排在「加次数」之后：只要还落在目标区间内，一律先给加次数，
-     停滞只在「已经掉出区间下限」时才会命中。
-     注意：detectStall 本身照常工作，「数据」页的停滞提示不受影响 ——
-     变的只是单个动作的建议措辞。 */
-  const stall = detectStall(history, ex, bw);
-  if (stall.stalled) {
-    if (loadable && topWeight > 0) {
-      const dw = Math.round(topWeight * 0.9 / inc) * inc || topWeight * 0.9;
-      return {
-        action: 'deload', deload: true,
-        weight: Math.round(dw * 2) / 2, reps: range[1], sets: targetSets, unit: U,
-        title: '建议减载',
-        reason: stall.reason + '。降到 ' + (Math.round(dw * 2) / 2) + 'kg 做满 ' + range[1] + ' ' + U +
-                '×' + targetSets + ' 组，用 1-2 周重新积累，再按原节奏冲。',
-        stallReason: stall.reason
-      };
-    }
-    // 纯自重、没法减铁片 —— 减量而不是减重
-    const dr = Math.max(range[0], Math.round(minReps * 0.85));
-    return {
-      action: 'deload', deload: true,
-      weight: topWeight, reps: dr, sets: targetSets, unit: U,
-      title: '建议减量',
-      reason: stall.reason + '。这个动作加不了铁片，先把每组降到 ' + dr + ' ' + U +
-              '、把动作质量做干净，1-2 周后再往上冲。',
-      stallReason: stall.reason
-    };
+    });
   }
 
   /* ---- 7. 低于区间下限 → 退一档 ---- */
   if (loadable && topWeight > 0) {
     const dw = Math.round(Math.max(topWeight - inc, inc) * 2) / 2;
-    return {
+    return out({
       action: 'hold', weight: dw, reps: range[0], sets: targetSets, unit: U,
       title: bodyw ? '负重偏大' : '重量偏重',
       reason: '上次 ' + loadNow + ' 只做到 ' + minReps + ' ' + U + '，低于目标区间 ' + range[0] + '-' + range[1] +
               ' ' + U + '。退回 ' + dw + 'kg 把动作质量和' + U + '数做扎实。'
-    };
+    });
   }
-  return {
+  return out({
     action: 'hold', weight: topWeight, reps: range[0], sets: targetSets, unit: U,
     title: '先把' + U + '数做扎实',
     reason: '上次只做到 ' + minReps + ' ' + U + '，低于目标区间 ' + range[0] + '-' + range[1] + ' ' + U +
             '。这次先稳定做到 ' + range[0] + ' ' + U + '，动作质量优先。'
-  };
+  });
 }
 
 /** 热身组方案：按工作重量百分比递增 */
@@ -1879,15 +1930,26 @@ function analyze(ctx) {
     }
   }
 
-  /* ---- 5. 停滞 ---- */
+  /* ---- 5. 停滞 ----
+     措辞必须和训练页 suggestNext 的第 4 条分支说同一句话：
+       成绩在掉（trendPct < -3%）→ 训练页给 deload，这里才说「减载」
+       成绩持平            → 训练页给 stall-shift，这里就不能说「先减载」
+     以前这里无条件写「标准处理是先减载」，而训练页永远给的是「加次数」，
+     同一天同一个动作两个页面互相打脸。 */
   const stalls = stallAudit(all, bw);
   if (stalls.length) {
-    const s0 = stalls[0];
+    const s0 = stalls[0];                       // stallAudit 按 trendPct 升序，s0 是最严重的
+    const dropping = s0.trendPct < -3;
     // 停滞是训练里的常态，不是急症 —— 用 warn 而不是 critical
     add('warn', '停滞', stalls.length + ' 个动作出现停滞',
       s0.name + '：' + s0.reason +
       (stalls.length > 1 ? '；另外还有 ' + stalls.slice(1, 3).map(x => x.name).join('、') : '') +
-      '。标准处理是先减载：降到当前重量的 90% 做满' + s0.unit + '数，1-2 周后再冲。如果减载后还是不动，问题多半在睡眠、热量或该动作的容量上。');
+      (dropping
+        ? '。成绩还在往下掉（' + s0.trendPct + '%），标准处理是先减载：降到当前重量的 90% 做满' + s0.unit +
+          '数，1-2 周后再冲 —— 训练页这个动作的建议卡上已经能一键套用。'
+        : '。成绩是持平不是下滑，还不到减载的时候：先换个刺激 —— 换个变式、把组数加 1 组、或者主动减载一周，' +
+          '训练页这个动作的建议卡上可以一键执行。') +
+      '如果这样还是不动，问题多半在睡眠、热量或该动作的容量上。');
   } else if (all.length >= 6) {
     add('ok', '进步', '主要动作都在往上走', '最近几次训练里没有检测到停滞的动作，当前的渐进节奏是有效的，不用改。');
   }
@@ -2022,7 +2084,11 @@ function write(key, val) {
     localStorage.setItem(key, JSON.stringify(val));
     return true;
   } catch (e) {
-    if (!quotaWarned) {
+    // __storageErrQuiet：调用方会自己检查返回值并弹一个更具体的框（「这次训练还留在进行中」），
+    // 这里就别再叠一个泛泛的「存储空间不足」上去。也不消耗 quotaWarned 这个一次性提醒 ——
+    // 留给那些真的没人检查返回值的写操作（收藏、备注之类）。
+    const handled = (typeof window !== 'undefined' && window.__storageErrQuiet);
+    if (!handled && !quotaWarned) {
       quotaWarned = true;
       if (typeof window !== 'undefined' && window.__onStorageError) window.__onStorageError(e);
     }
@@ -2039,16 +2105,23 @@ function saveProfile(p) { return write(K.PROFILE, Object.assign(getProfile(), p)
 /* ------------------ Sessions ------------------ */
 function getSessions() { return read(K.SESSIONS, []); }
 
+/**
+ * 保存一次训练。
+ * 返回 **是否真的写进去了**（true/false），不再返回列表。
+ * 以前这里返回的是排好序的 list，调用方拿到一个真值就以为存成功了 ——
+ * 配额满的时候 write() 静默返回 false，finishSession 照样 clearActive()，
+ * 整场训练凭空消失。写操作一律把 write() 的结果透出去。
+ * （老调用点没有用过这个返回值，改成布尔不影响任何现有逻辑。）
+ */
 function saveSession(s) {
   const list = getSessions();
   const i = list.findIndex(x => x.id === s.id);
   if (i >= 0) list[i] = s; else list.unshift(s);
   list.sort((a, b) => (b.date === a.date ? b.startTime - a.startTime : (b.date > a.date ? 1 : -1)));
-  write(K.SESSIONS, list);
-  return list;
+  return write(K.SESSIONS, list);
 }
 
-function deleteSession(id) { write(K.SESSIONS, getSessions().filter(s => s.id !== id)); }
+function deleteSession(id) { return write(K.SESSIONS, getSessions().filter(s => s.id !== id)); }
 function getSession(id) { return getSessions().find(s => s.id === id) || null; }
 
 function sessionsSince(days) {
@@ -2129,10 +2202,9 @@ function saveCustomFood(f) {
   const l = getCustomFoods();
   const i = l.findIndex(x => x.id === f.id);
   if (i >= 0) l[i] = f; else l.push(f);
-  write(K.CUSTOM, l);
-  return l;
+  return write(K.CUSTOM, l);
 }
-function deleteCustomFood(id) { write(K.CUSTOM, getCustomFoods().filter(f => f.id !== id)); }
+function deleteCustomFood(id) { return write(K.CUSTOM, getCustomFoods().filter(f => f.id !== id)); }
 
 /* ------------------ Body ------------------ */
 function getBodyLog() { return read(K.BODY, []); }
@@ -2142,11 +2214,11 @@ function addBodyLog(weight, dateK) {
   const i = list.findIndex(x => x.date === d);
   if (i >= 0) list[i].weight = weight; else list.push({ date: d, weight: weight });
   list.sort((a, b) => a.date > b.date ? 1 : -1);
-  write(K.BODY, list);
+  const ok = write(K.BODY, list);
   // 只有补的是最新一条时才同步档案里的「当前体重」。
   // 否则补记上周的体重会把当前体重改成过去的值，BMR / TDEE / 全部营养目标跟着一起错。
-  if (list.length && list[list.length - 1].date === d) saveProfile({ weight: weight });
-  return list;
+  const ok2 = (list.length && list[list.length - 1].date === d) ? saveProfile({ weight: weight }) : true;
+  return ok && ok2;          // 和 saveSession 一样：写操作一律把成败透出去
 }
 
 /* ------------------ Favs ------------------ */
@@ -2155,8 +2227,7 @@ function toggleFav(id) {
   const f = getFavs();
   const i = f.indexOf(id);
   if (i >= 0) f.splice(i, 1); else f.push(id);
-  write(K.FAVS, f);
-  return f;
+  return write(K.FAVS, f);
 }
 
 /* ------------------ 导入 / 导出 ------------------ */
@@ -2808,10 +2879,27 @@ VIEWS.home = {
 /* ============================================================
    视图：训练记录
    ============================================================ */
+
+/**
+ * 喂给 suggestNext / detectStall 的历史条数。
+ *
+ * 以前是 6，而 detectStall 的判据是「4 次 + 14 天」——
+ * 卡了 8 次 / 28 天的动作，建议卡只会说「已经 6 次 · 20 天没变化」，
+ * 而数据页的 stallAudit 拿的是全部记录，说的是「28 天没动过」。
+ * 两个页面又对不上号了。12 次约等于 6 周，足够把话说准。
+ *
+ * 「上次」和 PB 的展示口径不跟着变（下面 slice(0, 6)），
+ * 而且 historyOf 每次都要把整份 fp_sessions parse 一遍 —— 条数变多不增加 parse 次数，
+ * 所以这里放宽窗口几乎不花钱。取值必须全局统一：建议卡显示的、
+ * 「套用」写进去的、「减载」按钮算出来的，必须是同一个 suggestNext 结果。
+ */
+const HIST_N = 12;
+const HIST_SHOW = 6;      // 「上次 / PB」展示用的条数，保持改动前的口径
+
 function buildEntry(exerciseId, setCount) {
   const ex = EX.getExercise(exerciseId);
   if (!ex) return null;
-  const sug = P.suggestNext(ex, DB.historyOf(exerciseId, 6), { targetSets: setCount, bodyWeight: BW() });
+  const sug = P.suggestNext(ex, DB.historyOf(exerciseId, HIST_N), { targetSets: setCount, bodyWeight: BW() });
   const n = setCount || sug.sets;
   const sets = [];
   for (let i = 0; i < n; i++) sets.push({ weight: sug.weight || '', reps: sug.reps || '', rpe: 0, done: false, warmup: false });
@@ -2837,8 +2925,10 @@ VIEWS.workout = {
     const cards = (s.entries || []).map((en, i) => {
       const ex = EX.getExercise(en.exerciseId);
       if (!ex) return '';
-      const hist = DB.historyOf(en.exerciseId, 6);
-      const sug = P.suggestNext(ex, hist, { bodyWeight: bw });
+      // 一次 historyOf 取够 HIST_N 条：停滞判定看全窗口，「上次 / PB」仍只看最近 HIST_SHOW 条
+      const histAll = DB.historyOf(en.exerciseId, HIST_N);
+      const hist = histAll.slice(0, HIST_SHOW);
+      const sug = P.suggestNext(ex, histAll, { bodyWeight: bw });
       const done = P.workingSets(en.sets);
       const ton = done.reduce((a, x) => a + P.setVolume(x, ex, bw), 0);
       totalSets += done.length; totalTon += ton;
@@ -2855,10 +2945,27 @@ VIEWS.workout = {
 
         // 编辑的是已经发生过的训练，「下一组练多重」的建议和「上次/PB」在这里没有意义，还容易误点
         (isEdit ? '<div style="height:8px"></div>' :
-          '<div class="sug' + (sug.action === 'deload' ? ' dl' : '') + '" data-act="applySug" data-i="' + i + '">' +
+          '<div class="sug' + (sug.action === 'deload' ? ' dl' : (sug.action === 'stall-shift' ? ' st' : '')) +
+            '" data-act="applySug" data-i="' + i + '">' +
             '<div class="between"><b>' + esc(sug.title) + (sug.weight ? ' · ' + sug.weight + 'kg × ' + sug.reps : '') + '</b>' +
             '<span class="tiny accent">套用 ›</span></div>' +
-            '<p>' + esc(sug.reason) + '</p></div>' +
+            '<p>' + esc(sug.reason) + '</p>' +
+            // App 记得自己上次说过什么：卡了几次、卡了多少天，直接摆出来
+            (sug.stall && sug.stall.stalled
+              ? '<div class="stuck">⏳ 同样的情况已经第 ' + sug.stall.sessions + ' 次了 · ' +
+                sug.stall.spanDays + ' 天没变化</div>' : '') +
+            // 换刺激分支的一键操作。嵌在 .sug 里的按钮各自带 data-act，
+            // 全局委托取的是 closest('[data-act]')，点按钮不会误触外层的「套用」。
+            (sug.action === 'stall-shift'
+              ? '<div class="row g6 mt8">' +
+                (sug.alt && sug.alt.deloadWeight
+                  ? '<button class="btn ghost xs" data-act="sugDeload" data-i="' + i + '">减载到 ' + sug.alt.deloadWeight + 'kg</button>'
+                  : '') +
+                '<button class="btn ghost xs" data-act="sugAddSet" data-i="' + i + '">加 1 组</button>' +
+                '<button class="btn ghost xs" data-act="detail" data-id="' + esc(ex.id) + '">看历史曲线</button>' +
+                '</div>'
+              : '') +
+            '</div>' +
 
           (hist[0] ? '<div class="tiny">上次　' + esc(hist[0].date.slice(5).replace('-', '/') + ' · ' +
               hist[0].sets.map(x => setText(x, ex)).join('  ')) + '</div>' : '') +
@@ -3045,6 +3152,40 @@ function woUnticked(s) {
     if (!x.done && !x.warmup && x.reps > 0) out.push({ i: i, j: j, set: x });
   }));
   return out;
+}
+
+/**
+ * 保存时该留下的组。finishSession / edSave 共用这一套口径，不许各写各的。
+ *
+ * 除了打了勾的组，还要留下「填了次数的热身组」—— 不管有没有打勾。
+ * 没有人会给热身组打勾，而 App 自己有「热身」按钮、自己算出 32/48/64kg 的方案、
+ * 鼓励用户照着做，然后在保存时把用户做的热身全删了。
+ *
+ * 保留它们对统计**零影响**：P.workingSets 已经过滤掉 warmup，
+ * 吨位、PB、停滞检测、肌群容量全都不看热身组。纯粹是多留一份记录。
+ * 完全空白（没填次数）的热身组照旧丢弃，不制造垃圾数据。
+ */
+function woKeepSets(sets) {
+  return (sets || []).filter(x => x.done || (x.warmup && (parseInt(x.reps, 10) || 0) > 0));
+}
+
+/** 按上面的口径清洗 entries：动作本身仍然要至少有一组打了勾才落盘（行为与改动前一致），
+    只有热身、一组正式的都没做的动作照旧不保存。 */
+function woCleanEntries(entries) {
+  return (entries || []).map(en => Object.assign({}, en, { sets: woKeepSets(en.sets) }))
+                        .filter(en => en.sets.some(x => x.done));
+}
+
+/** 这次保存会额外留下几组热身记录 —— 用于在确认弹窗里如实告诉用户 */
+function woWarmKept(s) {
+  let n = 0;
+  woCleanEntries(s.entries).forEach(en => en.sets.forEach(x => { if (x.warmup) n++; }));
+  return n;
+}
+/** 弹窗里那行小字。没有热身组时返回空串，老流程的文案一个字都不变。 */
+function woWarmNote(s) {
+  const n = woWarmKept(s);
+  return n ? '另保留 ' + n + ' 组热身记录（不计入组数和吨位）。' : '';
 }
 
 /** 重算总量并写回 p，返回每个动作的 {n, ton} */
@@ -3326,12 +3467,17 @@ VIEWS.detail = {
       const r = P.platePlan(sug.weight, 20);
       plate = r.plates.length ? '单侧配片：' + r.plates.join(' + ') + ' kg' : '空杆';
     }
-    out += '<div class="card ' + (sug.action === 'deload' ? 'sugw' : 'hl') + '">' +
-      '<span class="tag ' + (sug.action === 'deload' ? 'w' : 'a') + '">下次建议 · ' + esc(sug.title) + '</span>' +
+    // 停滞类建议（减载 / 换刺激）在这里也走警告色，和训练页的建议卡保持一致
+    const sugWarn = (sug.action === 'deload' || sug.action === 'stall-shift');
+    out += '<div class="card ' + (sugWarn ? 'sugw' : 'hl') + '">' +
+      '<span class="tag ' + (sugWarn ? 'w' : 'a') + '">下次建议 · ' + esc(sug.title) + '</span>' +
       '<div class="h1 mono mt8">' +
         (ex.bodyweight ? (sug.weight ? '负重 ' + sug.weight + 'kg' : '纯自重') : (sug.weight ? sug.weight + ' kg' : '')) +
         (sug.weight || ex.bodyweight ? ' × ' : '') + sug.reps + U + ' × ' + sug.sets + ' 组</div>' +
       '<div class="sub mt8">' + esc(sug.reason) + '</div>' +
+      (sug.stall && sug.stall.stalled
+        ? '<div class="tiny mt8">⏳ 同样的情况已经第 ' + sug.stall.sessions + ' 次了 · ' +
+          sug.stall.spanDays + ' 天没变化</div>' : '') +
       (plate ? '<div class="tiny mt8">' + plate + '</div>' : '') + '</div>';
 
     if (pb.maxUnit) out += '<div class="card"><div class="statrow">' +
@@ -3937,6 +4083,9 @@ VIEWS.history = {
         const ex = EX.getExercise(en.exerciseId);
         const ws = P.workingSets(en.sets);
         const v = ws.reduce((a, x) => a + P.setVolume(x, ex, bw), 0);
+        // 热身组现在会被保存下来，但它不进吨位、不进组数 —— workingSets 已经把它滤掉了，
+        // 这里的 ton / sets 口径和改动前完全一致。老记录没有热身组，nWarm 为 0，什么都不变。
+        const nWarm = (en.sets || []).filter(x => x.warmup).length;
         ton += v; sets += ws.length;
         return '<div class="card"><div class="between tap" data-act="detail" data-id="' + esc(en.exerciseId) + '">' +
           '<div class="grow"><div class="h3">' + esc(ex ? ex.name : en.exerciseId) + '</div>' +
@@ -3948,10 +4097,14 @@ VIEWS.history = {
           '<div class="pills">' + en.sets.map(x =>
             '<span class="pill' + (x.warmup ? ' warm' : '') +
               (x.type === 'drop' ? ' drop' : '') + (x.type === 'failure' ? ' fail' : '') + '">' +
+            // 和训练页组号一样用「热」标记，配 .pill.warm 的低透明度，一眼和正式组分开
+            (x.warmup ? '<span class="tiny">热</span> ' : '') +
             esc(setText(x, ex)) +
             (x.type === 'drop' ? ' <span class="tiny">降</span>' : '') +
             (x.type === 'failure' ? ' <span class="tiny">力竭</span>' : '') +
-            (x.rpe ? ' <span class="tiny">RPE ' + x.rpe + '</span>' : '') + '</span>').join('') + '</div>' +
+            (x.rpe ? ' <span class="tiny">RPE ' + x.rpe + '</span>' : '') + '</span>').join('') +
+            (nWarm ? '<span class="pill warm" style="border-style:dashed">含 ' + nWarm + ' 组热身 · 不计组数</span>' : '') +
+            '</div>' +
           (en.note ? '<div class="note mt12">' + esc(en.note) + '</div>' : '') + '</div>';
       }).join('');
 
@@ -4121,7 +4274,7 @@ const H = {
   applySug(d, p) {
     const i = +d.i, en = p.s.entries[i];
     const ex = EX.getExercise(en.exerciseId);
-    const sug = P.suggestNext(ex, DB.historyOf(en.exerciseId, 6), { bodyWeight: BW() });
+    const sug = P.suggestNext(ex, DB.historyOf(en.exerciseId, HIST_N), { bodyWeight: BW() });
     en.sets.forEach((st, j) => {
       if (st.done) return;
       st.weight = sug.weight || st.weight;
@@ -4134,6 +4287,33 @@ const H = {
     touch(p);
     woPatchTotals(p);
     toast('已套用建议');
+  },
+
+  /* 「换刺激」建议卡上的一键操作。
+     持平型停滞时 App 不替用户决定，而是把三条路摆出来，其中两条可以一键执行。
+     和 applySug 一样：只改没打勾的组，走精准 DOM 更新，不调 render()。 */
+  sugDeload(d, p) {
+    const i = +d.i, en = p.s.entries[i];
+    const ex = EX.getExercise(en.exerciseId);
+    const sug = P.suggestNext(ex, DB.historyOf(en.exerciseId, HIST_N), { bodyWeight: BW() });
+    const alt = sug.alt || {};
+    if (!alt.deloadWeight) { toast('这个动作没法减铁片'); return; }
+    en.sets.forEach((st, j) => {
+      if (st.done || st.warmup) return;
+      st.weight = alt.deloadWeight;
+      st.reps = alt.deloadReps || st.reps;
+      const row = $('.setrow[data-row="' + i + '-' + j + '"]');
+      if (!row) return;
+      const w = row.querySelector('[data-in="w"]'); if (w) w.value = st.weight;
+      const r = row.querySelector('[data-in="r"]'); if (r) r.value = st.reps;
+    });
+    touch(p);
+    woPatchTotals(p);
+    toast('已减载到 ' + alt.deloadWeight + 'kg，做满次数，1-2 周后再冲');
+  },
+  sugAddSet(d, p) {
+    H.addSet(d, p);
+    toast('已加 1 组 —— 多一组也是一种新刺激');
   },
 
   toggleDone(d, p) {
@@ -4502,7 +4682,7 @@ const H = {
     if (pending.length) {
       const r = await choiceDlg(
         '保存修改',
-        '有 ' + pending.length + ' 组填了数据但没打勾。没打勾的组不会被保存。',
+        '有 ' + pending.length + ' 组填了数据但没打勾。没打勾的组不会被保存。' + woWarmNote(s),
         [
           { label: '全部算完成并保存 · ' + withAll.sets + ' 组 ' + withAll.ton + ' kg', kind: 'pri' },
           { label: '只保存打了勾的 · ' + ticked.sets + ' 组 ' + ticked.ton + ' kg', kind: 'ghost' },
@@ -4514,14 +4694,18 @@ const H = {
       if (markAll) pending.forEach(x => { x.set.done = true; });
     }
 
-    const kept = s.entries.map(en => Object.assign({}, en, { sets: en.sets.filter(x => x.done) }))
-                          .filter(en => en.sets.length > 0);
+    const kept = woCleanEntries(s.entries);       // 打了勾的 + 填了次数的热身组
     if (!kept.length) { toast('一组都不剩了。要删掉整次训练请用详情页的「删除」'); return; }
     trimSuperset(kept);
     s.entries = kept;
 
+    // 编辑态改的是已经落盘的记录，写失败时更不能装作成功：
+    // 不 pop、留在编辑态，用户手里的这份改动还在内存里，处理完存储就能再存一次。
     // id / startTime 原样带着，saveSession 按 id 覆盖并按 date 重新排序
-    DB.saveSession(s);
+    if (!saveSessionChecked(s)) {
+      await storageFullDlg('保存修改失败', '这次修改还在这个编辑页上，没有丢 —— 原记录也没有被改坏。');
+      return;
+    }
     toast('已保存修改'); pop();
   },
 
@@ -4557,7 +4741,7 @@ async function finishSession(s) {
     // 有数据没打勾 —— 老版本会直接丢掉且不告诉用户，这里必须让用户自己选
     const r = await choiceDlg(
       '结束训练',
-      '这次训练有 ' + pending.length + ' 组填了数据但没打勾。选「只保存打了勾的」会丢掉这些组。',
+      '这次训练有 ' + pending.length + ' 组填了数据但没打勾。选「只保存打了勾的」会丢掉这些组。' + woWarmNote(s),
       [
         { label: '全部算完成并保存 · ' + withAll.sets + ' 组 ' + withAll.ton + ' kg', kind: 'pri' },
         { label: '只保存打了勾的 · ' + ticked.sets + ' 组 ' + ticked.ton + ' kg', kind: 'ghost' },
@@ -4569,7 +4753,10 @@ async function finishSession(s) {
     if (!markAll && !ticked.sets) { toast('那样就一组都不会保存了'); return false; }
     if (markAll) pending.forEach(x => { x.set.done = true; });
   } else {
-    if (!await confirmDlg('结束训练', '共完成 ' + ticked.sets + ' 组，总吨位 ' + ticked.ton + ' kg。', '保存')) return false;
+    // 热身组不需要为它多问一次 —— 它不参与任何统计，静默保留就好，
+    // 但确认文案里得如实说一句，别让用户以为它被丢了。
+    if (!await confirmDlg('结束训练',
+        '共完成 ' + ticked.sets + ' 组，总吨位 ' + ticked.ton + ' kg。' + woWarmNote(s), '保存')) return false;
   }
 
   const end = Date.now();
@@ -4589,13 +4776,47 @@ async function finishSession(s) {
   }
 
   s.endTime = end;
-  s.entries = s.entries.map(en => Object.assign({}, en, { sets: en.sets.filter(x => x.done) }))
-                       .filter(en => en.sets.length > 0);
+  s.entries = woCleanEntries(s.entries);      // 打了勾的 + 填了次数的热身组
   trimSuperset(s.entries);
-  DB.saveSession(s); DB.clearActive(); stopRest();
-  DB.shadowSave();          // 影子备份，异步、失败不影响保存
+
+  /* 保存顺序：先影子备份 → 再写 localStorage → 最后按结果决定要不要清 fp_active。
+     以前是 saveSession → clearActive → shadowSave：写失败时 saveSession 静默返回 false，
+     active 照样被清掉，shadowSave 也还没跑过 —— 这一场训练两边都不存在了。
+     现在无论如何 IndexedDB 里先有一份保底，localStorage 没写成功就绝不动 fp_active。 */
+  DB.shadowSave();          // 异步、失败不影响主流程；这里不 await，避免卡住 UI
+  if (!saveSessionChecked(s)) {
+    // 没存进去。fp_active 保持原样，用户还停在训练页，什么都没丢。
+    await storageFullDlg('保存失败');
+    return false;
+  }
+  DB.clearActive(); stopRest();
+  DB.shadowSave();          // 存成功后再补一份，让影子备份包含这次训练
   toast('已保存 ' + (markAll ? withAll.sets : ticked.sets) + ' 组');
   return true;
+}
+
+/**
+ * 存一次训练，并且**检查有没有真的存进去**。
+ * 期间把兜底的「存储空间不足」提示压住 —— 调用方马上会弹一个信息量更大的框。
+ */
+function saveSessionChecked(s) {
+  window.__storageErrQuiet = true;
+  try { return DB.saveSession(s); }
+  finally { window.__storageErrQuiet = false; }
+}
+
+/**
+ * 写 localStorage 失败时的统一提示。
+ * 重点是先让用户放心（数据还在哪儿），再给一条能立刻执行的出路。
+ * 备份页是 push 上去的，从那儿返回就回到原来的训练页 / 编辑页，接着点一次保存就行。
+ */
+async function storageFullDlg(title, where) {
+  const go2 = await confirmDlg(
+    title,
+    '存储空间可能已满。' + (where || '这次训练还留在「进行中」，不会丢。') +
+    '现在去导出一份备份，或者删掉一些旧记录，再回来点一次完成。',
+    '去备份');
+  if (go2) push('backup', {});
 }
 
 function openWorkout(planId, dayKey) {
@@ -4678,7 +4899,9 @@ document.addEventListener('change', e => {
   touch(t.p);
 });
 
-/* 存储写失败提示 */
+/* 存储写失败的兜底提示 —— 只管那些没人检查返回值的写操作（收藏、备注之类）。
+   finishSession / edSave 会自己检查 saveSession() 的返回值并弹一个信息量更大的框，
+   那种情况由 storage.write() 里的 __storageErrQuiet 拦住，不会走到这里。 */
 window.__onStorageError = () => {
   confirmDlg('存储空间不足', '数据没能保存。去「我的 → 备份与恢复」导出一份，然后清理一些旧记录。', '知道了');
 };
