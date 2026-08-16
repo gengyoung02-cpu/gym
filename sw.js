@@ -1,4 +1,4 @@
-const CACHE='tieguan-v20260816-r11';
+const CACHE='tieguan-v20260816-r12';
 const ASSETS=['./','./index.html','./manifest.webmanifest',
   './icon-180.png','./icon-192.png','./icon-512.png','./icon-maskable-512.png'];
 
@@ -68,7 +68,14 @@ self.addEventListener('message',e=>{
 self.addEventListener('fetch',e=>{
   const req=e.request;
   if(req.method!=='GET')return;
-  const isDoc = req.mode==='navigate' || (req.headers.get('accept')||'').indexOf('text/html')>=0;
+  /* 在地址栏里直接打开 sw.js / 某个 png 时，浏览器发的也是 mode=navigate + accept: text/html。
+     不排掉的话：这类请求会被当成文档 → 返回缓存里的 index.html，
+     而后台那次比对又会把「这个 URL 的内容」写回 ./index.html，直接污染缓存 ——
+     一旦此时断网，PWA 打开就是一坨 JS 源码。所以按扩展名先排除掉静态资源。 */
+  const path = (()=>{ try{ return new URL(req.url).pathname; }catch(e){ return ''; } })();
+  const isAsset = /\.(js|json|webmanifest|png|jpg|jpeg|svg|ico|css|txt|map)$/i.test(path);
+  const isDoc = !isAsset &&
+    (req.mode==='navigate' || (req.headers.get('accept')||'').indexOf('text/html')>=0);
   if(isDoc){
     const h=handleDoc(req);
     e.respondWith(h.res);
