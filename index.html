@@ -134,6 +134,14 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
 .li:last-child{border-bottom:none}
 .li.tap:active{opacity:.6}
 
+/* 开关：只用现有的 accent / line / card-2，不引入新配色 */
+.sw{width:44px;height:26px;border-radius:13px;background:var(--card-2);border:1px solid var(--line);
+  position:relative;flex:none;transition:background .15s,border-color .15s}
+.sw>i{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;
+  background:var(--text-3);transition:transform .15s,background .15s}
+.sw.on{background:rgba(74,222,128,.18);border-color:rgba(74,222,128,.45)}
+.sw.on>i{transform:translateX(18px);background:var(--accent)}
+
 .empty{padding:52px 20px;text-align:center;color:var(--text-3)}
 .empty .ic{font-size:36px;opacity:.35;display:block;margin-bottom:10px}
 
@@ -142,6 +150,11 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
 .fab.nobar{bottom:calc(var(--safe-b) + 14px)}
 /* 休息条出现时，把内容再往上让一截，避免遮住最后一个动作 */
 body.resting .body{padding-bottom:calc(var(--safe-b) + 190px)}
+
+/* 日期左右切换 */
+.navb{width:40px;height:40px;border-radius:10px;background:var(--card-2);color:var(--text-2);
+  font-size:20px;line-height:1;flex:none}
+.navb[disabled]{opacity:.28}
 
 .tabs{display:flex;background:var(--card-2);border-radius:11px;padding:3px;margin:4px 0 12px}
 .tabs button{flex:1;padding:9px 0;font-size:13px;color:var(--text-2);border-radius:8px}
@@ -163,6 +176,9 @@ body.resting .body{padding-bottom:calc(var(--safe-b) + 190px)}
   animation:pul 1.4s infinite}
 @keyframes pul{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.75)}}
 .card.hl{border-color:rgba(74,222,128,.4);background:linear-gradient(135deg,rgba(74,222,128,.10),var(--card))}
+/* 同一张「进行中」卡片的告警态（训练开太久了），用已有的 warn 色 */
+.card.wl{border-color:rgba(251,191,36,.45);background:linear-gradient(135deg,rgba(251,191,36,.10),var(--card))}
+.live.w{background:var(--warn)}
 .card.plan{background:linear-gradient(140deg,#1c2230,var(--card))}
 
 /* ---------- 训练页 ---------- */
@@ -180,6 +196,13 @@ body.resting .body{padding-bottom:calc(var(--safe-b) + 190px)}
 .setrow{padding:3px 0}
 .setno{text-align:center;font-size:13px;color:var(--text-3)}
 .setrow.warm .setno{color:var(--warn)}
+.setrow.drop .setno{color:var(--info)}
+.setrow.fail .setno{color:var(--danger)}
+/* 超级组：左侧色条把相邻的几个动作串起来 */
+.card.ss{border-left:3px solid var(--purple)}
+.tag.s{background:rgba(167,139,250,.16);color:var(--purple)}
+.pill.drop{color:var(--info)}
+.pill.fail{color:var(--danger)}
 .setin{height:40px;width:100%;background:var(--card-2);border-radius:9px;text-align:center;
   font-size:15px;border:1px solid transparent;font-variant-numeric:tabular-nums}
 .setin:focus{border-color:var(--accent)}
@@ -193,6 +216,13 @@ body.resting .body{padding-bottom:calc(var(--safe-b) + 190px)}
 .ck.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .del{color:var(--text-3);font-size:19px;text-align:center}
 .delgap{pointer-events:none}
+
+/* 「有新版本」提示条：挂在顶部安全区下面，不挡头部标题的点击 */
+.updbar{position:fixed;left:14px;right:14px;top:calc(var(--safe-t) + 8px);z-index:60;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  background:var(--card);border:1px solid rgba(74,222,128,.42);border-radius:12px;
+  padding:9px 12px;font-size:14px;box-shadow:0 6px 26px rgba(0,0,0,.5)}
+.updbar .tiny{color:var(--text-3);padding:4px 6px}
 
 .restbar{position:fixed;left:14px;right:14px;z-index:40;
   bottom:calc(var(--safe-b) + 68px);
@@ -421,42 +451,6 @@ const EQUIPS = [
 const E = (id, name, part, equip, type, primary, secondary, repRange, inc, pattern, level, tips) =>
   ({ id, name, part, equip, type, primary, secondary, repRange, inc, pattern, level, tips });
 
-/**
- * 自重动作的「体重占比系数」bwFactor —— 该动作实际要移动的重量约等于 体重 × bwFactor。
- * 有效负荷 = 体重 × bwFactor + 额外负重（腰带/负重背心/夹哑铃）。
- *
- * 取值依据（常见运动生物力学估值，取区间中位，宁可保守）：
- *  · 引体/双杠：整个身体悬在支点下，除去支撑手臂本身，约 95%~100% 体重 → 取 1.0
- *  · 俯卧撑：力台实测支撑相约占体重 64%（下放位约 70%，顶位约 64%）→ 取 0.65
- *  · 悬垂举腿 / 健腹轮：主要移动下肢与骨盆，下肢约占体重 45%~50% → 取 0.5
- *  · 山羊挺身：躯干+头臂约占体重 45%~50% → 取 0.5
- *  · 平板支撑：静力支撑，按 0.5 折算（它是按时长记录的，吨位另计，见 progression）
- *  · 俄罗斯转体：仅躯干上部参与旋转 → 取 0.4
- * 这些是估值不是精确测力，目的是让自重动作能进入同一套渐进与吨位口径，
- * 而不是精确到公斤。系数固定，所以同一动作的历史对比始终自洽。
- */
-const BW_FACTOR = {
-  'pullup': 1.0,
-  'dips-chest': 1.0,
-  'dips-triceps': 1.0,
-  'pushup': 0.65,
-  'hanging-leg-raise': 0.5,
-  'ab-wheel': 0.5,
-  'hyperextension': 0.5,
-  'plank': 0.5,
-  'russian-twist': 0.4
-};
-
-/** 记录单位：'reps' 按次数（默认），'sec' 按秒 */
-const UNIT = { 'plank': 'sec' };
-
-/** 加不了重量的动作（inc=0）靠换更难的变式来渐进 */
-const PROGRESS_TIP = {
-  'pushup': '做满上限后换更难的变式：脚垫高俯卧撑 → 单侧偏重俯卧撑 → 背上放片/负重背心。',
-  'plank': '做满上限后换更难的变式：单手或单脚平板 → 背上放杠铃片 → 长杠杆（手肘前移）。',
-  'ab-wheel': '做满上限后换更难的变式：跪姿加大滚出距离 → 站姿贴墙 → 站姿完全滚出。'
-};
-
 const EXERCISES = [
   /* ---------------- 胸 ---------------- */
   E('bb-bench','杠铃平板卧推','chest','barbell','compound',['chest'],['frontDelt','triceps'],[5,8],2.5,'push',1,'肩胛后缩下沉锁死，杠铃触胸乳头连线，前臂全程垂直地面。'),
@@ -535,7 +529,7 @@ const EXERCISES = [
   /* ---------------- 核心 ---------------- */
   E('hanging-leg-raise','悬垂举腿','core','body','isolation',['abs'],['forearms'],[10,15],2.5,'core',2,'靠卷腹把骨盆后倾，不要单纯靠屈髋摆腿。'),
   E('cable-crunch','绳索跪姿卷腹','core','cable','isolation',['abs'],[],[12,15],2.5,'core',1,'腹肌可以负重渐进，用脊柱屈曲而不是屈髋。'),
-  E('plank','平板支撑','core','body','isolation',['abs'],['lowerBack'],[30,60],0,'core',1,'按秒记录，臀部不塌不翘，主动收紧腹横肌。'),
+  E('plank','平板支撑','core','body','isolation',['abs'],['lowerBack'],[30,60],0,'core',1,'记录以秒为单位，臀部不塌不翘，主动收紧腹横肌。'),
   E('ab-wheel','健腹轮','core','body','isolation',['abs'],['lats'],[8,15],0,'core',2,'全程骨盆后倾，腰部不能出现下塌。'),
   E('russian-twist','俄罗斯转体','core','body','isolation',['abs'],[],[15,20],2,'core',1,'旋转由躯干发起，不是手臂左右摆。'),
   E('pallof-press','Pallof 推举','core','cable','isolation',['abs'],[],[12,15],2.5,'core',2,'抗旋转训练，核心稳定性最实用的动作。')
@@ -617,10 +611,6 @@ const ALIASES = {
 
 const BY_ID = {};
 EXERCISES.forEach(e => {
-  // 自重标记：有 bwFactor 的就是自重动作，weight 字段语义变为「额外负重」
-  if (BW_FACTOR[e.id] != null) { e.bodyweight = true; e.bwFactor = BW_FACTOR[e.id]; }
-  e.unit = UNIT[e.id] || 'reps';
-  if (PROGRESS_TIP[e.id]) e.progressTip = PROGRESS_TIP[e.id];
   BY_ID[e.id] = e;
   const part = (PARTS.find(p => p.key === e.part) || {}).name || '';
   const equip = (EQUIPS.find(q => q.key === e.equip) || {}).name || '';
@@ -629,13 +619,6 @@ EXERCISES.forEach(e => {
 });
 
 function getExercise(id) { return BY_ID[id] || null; }
-
-/** 该动作的计数单位文案：'次' 或 '秒' */
-function unitName(ex) { return (ex && ex.unit === 'sec') ? '秒' : '次'; }
-/** 训练页里那一列的表头：自重动作填的是额外负重 */
-function loadLabel(ex) { return (ex && ex.bodyweight) ? '负重kg' : '重量kg'; }
-/** 该列为空时的占位提示 */
-function loadPlaceholder(ex) { return (ex && ex.bodyweight) ? '自重' : '—'; }
 function exerciseName(id) { const e = BY_ID[id]; return e ? e.name : id; }
 function listByPart(part) { return EXERCISES.filter(e => e.part === part); }
 
@@ -652,9 +635,8 @@ function search(kw) {
 }
 
 module.exports = {
-  MUSCLES, VOLUME_LANDMARKS, PARTS, EQUIPS, EXERCISES, ALIASES, BW_FACTOR, UNIT, PROGRESS_TIP,
-  getExercise, exerciseName, listByPart, search,
-  unitName, loadLabel, loadPlaceholder
+  MUSCLES, VOLUME_LANDMARKS, PARTS, EQUIPS, EXERCISES, ALIASES,
+  getExercise, exerciseName, listByPart, search
 };
 
 return module.exports;})();
@@ -867,29 +849,6 @@ __m["progression"]=(function(){var module={exports:{}};var exports=module.export
  * 结合 RPE(自觉用力程度) 修正，并对停滞自动给出减载(deload)方案。
  */
 
-/* ---------------- 动作类型与有效负荷 ----------------
-   自重动作的 set.weight 语义是「额外负重 kg」（0 = 纯自重），
-   真正被移动的重量是 体重 × bwFactor + 额外负重。
-   本模块保持纯函数：体重一律由调用方通过参数传入，绝不在这里读 storage。
-   所有 ex / bw 参数都可省略 —— 省略时退化成「weight 就是全部负荷」的老行为，
-   这样老的调用点和老数据都不会出错。                                   */
-
-function isBodyweight(ex) { return !!(ex && ex.bodyweight); }
-function isTimed(ex) { return !!(ex && ex.unit === 'sec'); }
-/** 该动作能不能靠加铁片渐进（inc = 0 的纯自重动作不能） */
-function canLoad(ex) { return !ex || (ex.inc != null ? ex.inc : 2.5) > 0; }
-function unitOf(ex) { return isTimed(ex) ? '秒' : '次'; }
-
-/** 一组的有效负荷（kg） */
-function loadOf(set, ex, bodyWeight) {
-  const extra = parseFloat(set && set.weight) || 0;
-  if (isBodyweight(ex)) return (parseFloat(bodyWeight) || 0) * (ex.bwFactor || 1) + extra;
-  return extra;
-}
-
-/** 一组的次数 / 秒数 */
-function repsOf(set) { return parseInt(set && set.reps, 10) || 0; }
-
 /** 估算 1RM。次数少用 Brzycki 更准，次数多用 Epley 更稳；RPE 折算储备次数 RIR。 */
 function e1RM(weight, reps, rpe) {
   if (!weight || !reps) return 0;
@@ -909,296 +868,144 @@ function weightForReps(oneRM, reps) {
   return Math.round(w * 2) / 2;
 }
 
-/**
- * 一组的容量负荷 = 有效负荷 × 次数。
- * 计时类动作（平板支撑）不计吨位 —— 「35kg × 60 秒 = 2100」会让它凭空压过所有真正的负重动作，
- * 使吨位趋势失去意义。它仍然照常计入「组数」和肌群容量。
- */
-function setVolume(s, ex, bodyWeight) {
-  if (isTimed(ex)) return 0;
-  return loadOf(s, ex, bodyWeight) * repsOf(s);
-}
+/** 一组的容量负荷 = 重量 × 次数 */
+function setVolume(s) { return (s.weight || 0) * (s.reps || 0); }
 
 /** 有效组：完成 + 非热身 */
 function workingSets(sets) {
   return (sets || []).filter(s => s.done && !s.warmup && (s.reps || 0) > 0);
 }
 
-function sessionVolume(entry, ex, bodyWeight) {
-  return workingSets(entry.sets).reduce((a, s) => a + setVolume(s, ex, bodyWeight), 0);
+function sessionVolume(entry) {
+  return workingSets(entry.sets).reduce((a, s) => a + setVolume(s), 0);
 }
 
-/** 一次训练里某动作的总次数（或总秒数），用于判断「重量没涨但次数在涨」 */
-function totalReps(sets) {
-  return workingSets(sets).reduce((a, s) => a + repsOf(s), 0);
+/** 一次训练里某动作的最佳 e1RM（取所有有效组最大值） */
+function bestE1RM(sets) {
+  return workingSets(sets).reduce((m, s) => Math.max(m, e1RM(s.weight, s.reps, s.rpe)), 0);
 }
 
-/** 一次训练里某动作的最佳 e1RM。计时类动作没有 1RM 概念，返回 0。 */
-function bestE1RM(sets, ex, bodyWeight) {
-  if (isTimed(ex)) return 0;
-  return workingSets(sets).reduce((m, s) => Math.max(m, e1RM(loadOf(s, ex, bodyWeight), s.reps, s.rpe)), 0);
-}
-
-/**
- * 一次训练在该动作上的「成绩分」，用于跨次比较。
- * 按次数的动作用估算 1RM；按时间的动作用最长一组的秒数。
- */
-function bestScore(sets, ex, bodyWeight) {
-  if (isTimed(ex)) return workingSets(sets).reduce((m, s) => Math.max(m, repsOf(s)), 0);
-  return bestE1RM(sets, ex, bodyWeight);
-}
-
-/**
- * 历史最好成绩。
- * maxWeight —— 最大有效负荷（自重动作 = 体重×系数 + 额外负重），用于 1RM 口径的比较
- * maxExtra  —— 最大额外负重（自重动作专用，纯自重时为 0）
- * maxUnit   —— 单组最高次数 / 秒数
- */
-function personalBest(history, ex, bodyWeight) {
-  let maxW = 0, maxExtra = 0, maxE = 0, maxVol = 0, maxUnit = 0, pbDate = '';
+/** 取历史里该动作的最大重量与最大 e1RM */
+function personalBest(history) {
+  let maxW = 0, maxE = 0, maxVol = 0, pbDate = '';
   (history || []).forEach(h => {
     const ws = workingSets(h.sets);
-    ws.forEach(s => {
-      const L = loadOf(s, ex, bodyWeight);
-      if (L > maxW) maxW = L;
-      const x = parseFloat(s.weight) || 0;
-      if (x > maxExtra) maxExtra = x;
-      if (repsOf(s) > maxUnit) maxUnit = repsOf(s);
-    });
-    const sc = bestScore(h.sets, ex, bodyWeight);
-    if (sc > maxE) { maxE = sc; pbDate = h.date; }
-    const v = ws.reduce((a, s) => a + setVolume(s, ex, bodyWeight), 0);
+    ws.forEach(s => { if (s.weight > maxW) maxW = s.weight; });
+    const e = bestE1RM(h.sets);
+    if (e > maxE) { maxE = e; pbDate = h.date; }
+    const v = ws.reduce((a, s) => a + setVolume(s), 0);
     if (v > maxVol) maxVol = v;
   });
-  return {
-    maxWeight: Math.round(maxW * 10) / 10,
-    maxExtra: maxExtra,
-    maxE1RM: Math.round(maxE * 10) / 10,
-    maxVolume: Math.round(maxVol),
-    maxUnit: maxUnit,
-    pbDate: pbDate
-  };
+  return { maxWeight: maxW, maxE1RM: Math.round(maxE * 10) / 10, maxVolume: maxVol, pbDate: pbDate };
 }
 
 /**
- * 停滞检测。
- *
- * 旧版判据是「最近 3 次估算 1RM 涨幅不到 1% 就算停滞」，这是错的：
- * 双重渐进里「重量不变、次数往上爬」本来就是方案的一部分，涨幅本来就该是 0，
- * 结果 App 会对着正常进步的人喊减载。
- *
- * 新判据要同时满足三条才算停滞：
- *   1. 至少 4 次记录（3 次的样本量根本看不出趋势）
- *   2. 这些记录跨度 ≥ 14 天（练得密的人 4 次可能才 5 天，太早下结论）
- *   3. 最近一半的最好成绩没超过更早一半，**并且**单次总次数也没有增长
- *      —— 重量和次数两条路都不动，才是真的卡住了
- *
- * @param history 最新在前的 [{date, sets}]
- * @param ex      动作对象（用于自重折算与计时类判定），可省略
- * @param bodyWeight 用户体重 kg，自重动作需要，可省略
- * @returns { stalled, sessions, spanDays, trendPct, reason }
+ * 停滞检测：比较最近 n 次的 e1RM 趋势。
+ * 返回 { stalled: bool, sessions: n, trendPct }
  */
-function detectStall(history, ex, bodyWeight, opts) {
-  opts = opts || {};
-  const minSessions = opts.minSessions || 4;
-  const minDays = opts.minDays == null ? 14 : opts.minDays;
-
-  const list = (history || []).filter(h => workingSets(h.sets).length > 0);
-  const n = list.length;
-
-  if (n < minSessions) {
-    return { stalled: false, sessions: n, spanDays: 0, trendPct: 0,
-             reason: '只有 ' + n + ' 次有效记录，不足 ' + minSessions + ' 次，还看不出趋势' };
-  }
-
-  const newest = list[0], oldest = list[n - 1];
-  const spanDays = (newest.date && oldest.date)
-    ? Math.round((new Date(newest.date.replace(/-/g, '/')) - new Date(oldest.date.replace(/-/g, '/'))) / 86400000)
-    : 0;
-
-  const scores = list.map(h => bestScore(h.sets, ex, bodyWeight));
-  const repsArr = list.map(h => totalReps(h.sets));
-  const trendPct = scores[n - 1] ? Math.round((scores[0] - scores[n - 1]) / scores[n - 1] * 1000) / 10 : 0;
-
-  if (spanDays < minDays) {
-    return { stalled: false, sessions: n, spanDays: spanDays, trendPct: trendPct,
-             reason: '这 ' + n + ' 次只跨了 ' + spanDays + ' 天，不到 2 周，还不能判停滞' };
-  }
-
-  const half = Math.ceil(n / 2);
-  const mx = a => Math.max.apply(null, a);
-  const recentBest = mx(scores.slice(0, half));
-  const earlierBest = mx(scores.slice(half));
-  const recentReps = mx(repsArr.slice(0, half));
-  const earlierReps = mx(repsArr.slice(half));
-
-  const scoreStuck = recentBest <= earlierBest * 1.005;
-  const repsStuck = recentReps <= earlierReps;
-
-  if (!scoreStuck) {
-    return { stalled: false, sessions: n, spanDays: spanDays, trendPct: trendPct,
-             reason: '最近的成绩比更早的好（' + trendPct + '%），还在进步' };
-  }
-  if (!repsStuck) {
-    return { stalled: false, sessions: n, spanDays: spanDays, trendPct: trendPct,
-             reason: '重量没变，但总次数从 ' + earlierReps + ' 涨到了 ' + recentReps + ' —— 这正是双重渐进该有的样子' };
-  }
-  return { stalled: true, sessions: n, spanDays: spanDays, trendPct: trendPct,
-           reason: '最近 ' + half + ' 次的成绩和总次数都没有超过更早的记录，' + spanDays + ' 天没动过' };
+function detectStall(history, lookback) {
+  const n = lookback || 3;
+  const list = (history || []).slice(0, n).map(h => bestE1RM(h.sets)).filter(v => v > 0);
+  if (list.length < n) return { stalled: false, sessions: list.length, trendPct: 0 };
+  const latest = list[0];
+  const best = Math.max.apply(null, list);
+  const oldest = list[list.length - 1];
+  const trendPct = oldest ? Math.round((latest - oldest) / oldest * 1000) / 10 : 0;
+  // 最近一次没有超过这段时间内的最好成绩，且整体涨幅 < 1% → 判定停滞
+  return { stalled: latest < best * 0.995 || trendPct < 1, sessions: list.length, trendPct: trendPct };
 }
 
 /**
- * 核心：给出下一次该动作的训练建议。
- *
- * 分支顺序很关键（旧版把减载排在加重之前，导致「连续三次做满上限」反而被劝减重量）：
- *   1. 没有历史        → 起始试重
- *   2. 做满上限 + RPE 有余量 + 能加铁片 → 加重      ← 达到加重条件的人永远不会看到减载
- *   3. 做满上限 + 加不了铁片（纯自重）  → 换更难的变式 / 加时长
- *   4. 真停滞（4 次 + 2 周 + 双路都没进展） → 减载
- *   5. 做满上限但 RPE 顶到力竭 → 同重量巩固
- *   6. 落在区间内      → 加次数 / 加时长
- *   7. 低于区间下限    → 退一档
- *
- * @param opts.bodyWeight 用户体重 kg（自重动作折算有效负荷用）
- * @param opts.targetSets 目标组数
+ * 核心：给出下一次该动作的训练建议
+ * @param exercise 动作对象（含 repRange / inc / type）
+ * @param history  historyOf() 的结果，最新在前
+ * @param opts     { targetSets }
+ * @returns { action, weight, reps, sets, title, reason, deload }
+ *   action: 'start' 首次 | 'weight-up' 加重 | 'rep-up' 加次数 | 'hold' 维持 | 'deload' 减载
  */
 function suggestNext(exercise, history, opts) {
   opts = opts || {};
-  const ex = exercise;
-  const bw = opts.bodyWeight || 0;
-  const range = ex.repRange || [8, 12];
-  const inc = ex.inc != null ? ex.inc : 2.5;
-  const timed = isTimed(ex);
-  const bodyw = isBodyweight(ex);
-  const loadable = canLoad(ex);
-  const U = unitOf(ex);
-  const step = timed ? 5 : 1;          // 区间内每次往上加的幅度
-  const bigStep = timed ? 10 : 2;      // 已经做满上限时的加幅
-  const targetSets = opts.targetSets || (ex.type === 'compound' ? 4 : 3);
-
-  // 加重量的说法：自重动作加的是腰带/背心上的负重，不是"总重量"
-  const addLoadText = w => bodyw
-    ? '加 ' + inc + 'kg 负重（腰带或负重背心），共 ' + w + 'kg'
-    : '加到 ' + w + 'kg';
+  const range = exercise.repRange || [8, 12];
+  const inc = exercise.inc != null ? exercise.inc : 2.5;
+  const targetSets = opts.targetSets || (exercise.type === 'compound' ? 4 : 3);
 
   const last = (history || []).map(h => ({ date: h.date, sets: workingSets(h.sets) }))
                               .filter(h => h.sets.length > 0)[0];
 
-  /* ---- 1. 首次 ---- */
   if (!last) {
     return {
-      action: 'start', weight: 0, reps: range[0], sets: targetSets, unit: U,
+      action: 'start', weight: 0, reps: range[0], sets: targetSets,
       title: '首次训练',
-      reason: bodyw
-        ? '还没有该动作的记录。先纯自重做 1 组看能标准完成多少' + U + '，把它当作起点，感觉留 2-3 ' + U + '储备。'
-        : '还没有该动作的记录。先用能标准完成 ' + range[1] + ' ' + U + '的重量做 1 组试重，把它当作起始重量，感觉留 2-3 ' + U + '储备。'
+      reason: '还没有该动作的记录。先用能标准完成 ' + range[1] + ' 次的重量做 1 组试重，把它当作起始重量，感觉留 2-3 次储备。'
     };
   }
 
   const sets = last.sets;
-  const topWeight = Math.max.apply(null, sets.map(s => parseFloat(s.weight) || 0));
-  const atTop = sets.filter(s => (parseFloat(s.weight) || 0) >= topWeight - 0.01);
-  const minReps = Math.min.apply(null, atTop.map(s => repsOf(s)));
+  const topWeight = Math.max.apply(null, sets.map(s => s.weight));
+  const atTop = sets.filter(s => s.weight >= topWeight - 0.01);
+  const minReps = Math.min.apply(null, atTop.map(s => s.reps));
+  // 同 advisor.avgRpe：力竭组的 RPE 10 是设计好的，不代表这个重量已经到顶，
+  // 算进来会把「可以加重」的判断卡死。
   const avgRpe = (function () {
-    const r = atTop.filter(s => s.rpe > 0).map(s => s.rpe);
+    const r = atTop.filter(s => s.rpe > 0 && s.type !== 'failure').map(s => s.rpe);
     return r.length ? r.reduce((a, b) => a + b, 0) / r.length : 0;
   })();
-  const rpeHasRoom = (avgRpe === 0 || avgRpe <= 9);
-  const loadNow = bodyw ? (topWeight ? '负重 ' + topWeight + 'kg' : '纯自重') : topWeight + 'kg';
-  const keepText = bodyw && !topWeight ? '保持纯自重' : '保持 ' + loadNow;
 
-  /* ---- 2. 做满上限且还有余量 → 加重（优先级最高，绝不会被减载抢走）---- */
-  if (loadable && minReps >= range[1] && rpeHasRoom) {
-    const nw = Math.round((topWeight + inc) * 2) / 2;
-    return {
-      action: 'weight-up', weight: nw, reps: range[0], sets: targetSets, unit: U,
-      title: bodyw ? '可以加负重' : '可以加重',
-      reason: '上次 ' + loadNow + ' 每组都做到了 ' + range[1] + ' ' + U +
-              (avgRpe ? '（平均 RPE ' + Math.round(avgRpe * 10) / 10 + '，仍有余量）' : '') +
-              '，' + addLoadText(nw) + '，从 ' + range[0] + ' ' + U + '重新往上爬。'
-    };
-  }
+  const stall = detectStall(history, 3);
 
-  /* ---- 3. 做满上限但加不了铁片 → 换变式 / 继续加量 ---- */
-  if (!loadable && minReps >= range[1]) {
-    const target = minReps + bigStep;
-    return {
-      action: 'progress-variation', weight: topWeight, reps: target, sets: targetSets, unit: U,
-      title: '该换更难的变式了',
-      reason: '上次已经做满 ' + minReps + ' ' + U + '，这个动作加不了铁片，靠堆量收益越来越低。' +
-              (ex.progressTip ? ex.progressTip : '换一个更难的变式，或者想办法加上负重。') +
-              '暂时不换的话，这次做 ' + target + ' ' + U + '。'
-    };
-  }
-
-  /* ---- 4. 做满上限但顶到力竭 → 巩固 ---- */
-  if (minReps >= range[1]) {
-    return {
-      action: 'hold', weight: topWeight, reps: range[1], sets: targetSets, unit: U,
-      title: '巩固一次',
-      reason: U + '数虽然做满了，但上次 RPE 平均 ' + Math.round(avgRpe * 10) / 10 +
-              '（接近力竭）。同样的' + (bodyw ? '负重' : '重量') + '再做一次，把 RPE 压到 8 左右再加。'
-    };
-  }
-
-  /* ---- 5. 区间内 → 加次数 / 加时长 ---- */
-  if (minReps >= range[0]) {
-    const target = Math.min(minReps + step, range[1]);
-    return {
-      action: 'rep-up', weight: topWeight, reps: target, sets: targetSets, unit: U,
-      title: timed ? '加时长' : '加次数',
-      reason: keepText + '，本次目标每组 ' + target + ' ' + U + '（上次 ' + minReps + ' ' + U + '）。做满 ' +
-              range[1] + ' ' + U + '再' +
-              (loadable ? (bodyw ? '加 ' + inc + 'kg 负重。' : '加重到 ' + (Math.round((topWeight + inc) * 2) / 2) + 'kg。')
-                        : '换更难的变式。')
-    };
-  }
-
-  /* ---- 6. 真停滞 → 减载 ----
-     按要求排在「加次数」之后：只要还落在目标区间内，一律先给加次数，
-     停滞只在「已经掉出区间下限」时才会命中。
-     注意：detectStall 本身照常工作，「数据」页的停滞提示不受影响 ——
-     变的只是单个动作的建议措辞。 */
-  const stall = detectStall(history, ex, bw);
-  if (stall.stalled) {
-    if (loadable && topWeight > 0) {
-      const dw = Math.round(topWeight * 0.9 / inc) * inc || topWeight * 0.9;
-      return {
-        action: 'deload', deload: true,
-        weight: Math.round(dw * 2) / 2, reps: range[1], sets: targetSets, unit: U,
-        title: '建议减载',
-        reason: stall.reason + '。降到 ' + (Math.round(dw * 2) / 2) + 'kg 做满 ' + range[1] + ' ' + U +
-                '×' + targetSets + ' 组，用 1-2 周重新积累，再按原节奏冲。',
-        stallReason: stall.reason
-      };
-    }
-    // 纯自重、没法减铁片 —— 减量而不是减重
-    const dr = Math.max(range[0], Math.round(minReps * 0.85));
+  // 1) 停滞 → 减载重启
+  if (stall.stalled && (history || []).length >= 3) {
+    const dw = Math.round(topWeight * 0.9 / inc) * inc || topWeight * 0.9;
     return {
       action: 'deload', deload: true,
-      weight: topWeight, reps: dr, sets: targetSets, unit: U,
-      title: '建议减量',
-      reason: stall.reason + '。这个动作加不了铁片，先把每组降到 ' + dr + ' ' + U +
-              '、把动作质量做干净，1-2 周后再往上冲。',
-      stallReason: stall.reason
+      weight: Math.round(dw * 2) / 2, reps: range[1], sets: targetSets,
+      title: '建议减载',
+      reason: '最近 3 次 ' + exercise.name + ' 的估算 1RM 没有进步（' + stall.trendPct + '%）。降到 ' +
+              (Math.round(dw * 2) / 2) + 'kg 做满 ' + range[1] + ' 次×' + targetSets +
+              ' 组，用 1-2 周重新积累，再按原节奏冲。'
     };
   }
 
-  /* ---- 7. 低于区间下限 → 退一档 ---- */
-  if (loadable && topWeight > 0) {
-    const dw = Math.round(Math.max(topWeight - inc, inc) * 2) / 2;
+  // 2) 所有顶端组都做满区间上限，且不是拼到力竭 → 加重
+  if (minReps >= range[1] && (avgRpe === 0 || avgRpe <= 9)) {
+    const nw = Math.round((topWeight + inc) * 2) / 2;
     return {
-      action: 'hold', weight: dw, reps: range[0], sets: targetSets, unit: U,
-      title: bodyw ? '负重偏大' : '重量偏重',
-      reason: '上次 ' + loadNow + ' 只做到 ' + minReps + ' ' + U + '，低于目标区间 ' + range[0] + '-' + range[1] +
-              ' ' + U + '。退回 ' + dw + 'kg 把动作质量和' + U + '数做扎实。'
+      action: 'weight-up', weight: nw, reps: range[0], sets: targetSets,
+      title: '可以加重',
+      reason: '上次 ' + topWeight + 'kg 每组都做到了 ' + range[1] + ' 次' +
+              (avgRpe ? '（平均 RPE ' + Math.round(avgRpe * 10) / 10 + '，仍有余量）' : '') +
+              '，加到 ' + nw + 'kg，从 ' + range[0] + ' 次重新往上爬。'
     };
   }
+
+  // 3) 顶到力竭但次数已满 → 同重量巩固
+  if (minReps >= range[1]) {
+    return {
+      action: 'hold', weight: topWeight, reps: range[1], sets: targetSets,
+      title: '巩固一次',
+      reason: '次数虽然做满了，但上次 RPE 平均 ' + Math.round(avgRpe * 10) / 10 +
+              '（接近力竭）。同重量再做一次，把 RPE 压到 8 左右再加重。'
+    };
+  }
+
+  // 4) 区间内 → 加次数
+  if (minReps >= range[0]) {
+    const target = Math.min(minReps + 1, range[1]);
+    return {
+      action: 'rep-up', weight: topWeight, reps: target, sets: targetSets,
+      title: '加次数',
+      reason: '保持 ' + topWeight + 'kg，本次目标每组 ' + target + ' 次（上次 ' + minReps +
+              ' 次）。做满 ' + range[1] + ' 次再加重到 ' + (Math.round((topWeight + inc) * 2) / 2) + 'kg。'
+    };
+  }
+
+  // 5) 掉到区间下限以下 → 重量偏重
+  const dw = Math.round(Math.max(topWeight - inc, inc) * 2) / 2;
   return {
-    action: 'hold', weight: topWeight, reps: range[0], sets: targetSets, unit: U,
-    title: '先把' + U + '数做扎实',
-    reason: '上次只做到 ' + minReps + ' ' + U + '，低于目标区间 ' + range[0] + '-' + range[1] + ' ' + U +
-            '。这次先稳定做到 ' + range[0] + ' ' + U + '，动作质量优先。'
+    action: 'hold', weight: dw, reps: range[0], sets: targetSets,
+    title: '重量偏重',
+    reason: '上次 ' + topWeight + 'kg 只做到 ' + minReps + ' 次，低于目标区间 ' + range[0] + '-' + range[1] +
+            ' 次。退回 ' + dw + 'kg 把动作质量和次数做扎实。'
   };
 }
 
@@ -1228,7 +1035,7 @@ function platePlan(total, barWeight) {
 }
 
 /** 周训练容量（组数 + 吨位），按肌群拆分。次要肌群按 0.5 组计。 */
-function volumeByMuscle(sessions, getExercise, bodyWeight) {
+function volumeByMuscle(sessions, getExercise) {
   const setsBy = {}, tonBy = {};
   (sessions || []).forEach(s => {
     (s.entries || []).forEach(en => {
@@ -1236,7 +1043,7 @@ function volumeByMuscle(sessions, getExercise, bodyWeight) {
       if (!ex) return;
       const ws = workingSets(en.sets);
       if (!ws.length) return;
-      const ton = ws.reduce((a, x) => a + setVolume(x, ex, bodyWeight), 0);
+      const ton = ws.reduce((a, x) => a + setVolume(x), 0);
       ex.primary.forEach(m => {
         setsBy[m] = (setsBy[m] || 0) + ws.length;
         tonBy[m] = (tonBy[m] || 0) + ton;
@@ -1251,9 +1058,8 @@ function volumeByMuscle(sessions, getExercise, bodyWeight) {
 }
 
 module.exports = {
-  e1RM, weightForReps, setVolume, workingSets, sessionVolume, bestE1RM, bestScore, totalReps,
-  personalBest, detectStall, suggestNext, warmupPlan, platePlan, volumeByMuscle,
-  isBodyweight, isTimed, canLoad, unitOf, loadOf, repsOf
+  e1RM, weightForReps, setVolume, workingSets, sessionVolume, bestE1RM,
+  personalBest, detectStall, suggestNext, warmupPlan, platePlan, volumeByMuscle
 };
 
 return module.exports;})();
@@ -1368,7 +1174,32 @@ function dailyTargets(p) {
   };
 }
 
-/** 按餐次拆分（训练后那餐给更多碳水和蛋白） */
+/**
+ * 按权重把一个整数总量拆成若干份，用最大余数法，保证各份之和精确等于 total。
+ * 直接对每份 Math.round 会漏掉或多出几克，加起来对不上目标。
+ */
+function allocate(total, weights) {
+  const raw = weights.map(w => total * w);
+  const out = raw.map(x => Math.floor(x));
+  let rest = Math.round(total - out.reduce((a, b) => a + b, 0));
+  const order = raw.map((x, i) => ({ i: i, frac: x - Math.floor(x) })).sort((a, b) => b.frac - a.frac);
+  let k = 0;
+  while (rest > 0 && order.length) { out[order[k % order.length].i]++; rest--; k++; }
+  return out;
+}
+
+/**
+ * 按餐次拆分（训练后那餐给更多碳水）。
+ *
+ * 老实现的问题：热量按 m.k 比例分、蛋白按餐数均分、碳水按 m.c 比例分、脂肪按 m.k 分，
+ * 四个口径互相独立，于是「训练后加餐」标 445 kcal，列出来的宏量却值 682 kcal。
+ * 根因是「这餐占全天 15% 热量」和「这餐占全天 25% 碳水」本来就没法同时成立。
+ *
+ * 现在改成：先按比例把三大宏量分完（蛋白均分、碳水按 m.c、脂肪按 m.k），
+ * 每餐热量由它自己的宏量反推。这样每餐都满足 kcal === p*4 + c*4 + f*9，
+ * 且各餐宏量之和精确等于全天目标。代价是餐次热量不再严格等于 m.k 比例 ——
+ * 但那个比例本来就是个软目标，宏量对不上才是真的会误导人。
+ */
 function mealSplit(target, meals) {
   const n = meals || 4;
   const plans = {
@@ -1377,12 +1208,18 @@ function mealSplit(target, meals) {
     5: [{ n: '早餐', k: 0.22, c: 0.20 }, { n: '上午加餐', k: 0.10, c: 0.10 }, { n: '午餐', k: 0.28, c: 0.25 }, { n: '训练后加餐', k: 0.15, c: 0.25 }, { n: '晚餐', k: 0.25, c: 0.20 }]
   };
   const plan = plans[n] || plans[4];
-  return plan.map(m => ({
+  const len = plan.length;
+
+  const prot = allocate(Math.round(target.protein || 0), plan.map(() => 1 / len));
+  const carb = allocate(Math.round(target.carb || 0), plan.map(m => m.c));
+  const fat  = allocate(Math.round(target.fat || 0), plan.map(m => m.k));
+
+  return plan.map((m, i) => ({
     name: m.n,
-    kcal: Math.round(target.kcal * m.k),
-    protein: Math.round(target.protein / plan.length),
-    carb: Math.round(target.carb * m.c),
-    fat: Math.round(target.fat * m.k)
+    protein: prot[i],
+    carb: carb[i],
+    fat: fat[i],
+    kcal: prot[i] * 4 + carb[i] * 4 + fat[i] * 9
   }));
 }
 
@@ -1471,6 +1308,60 @@ function sumDay(items) {
   }), { kcal: 0, p: 0, c: 0, f: 0 });
 }
 
+/* 一个鸡蛋约 50g，蛋白约 6.5g —— FOODS 里 egg 是「每 100g 13g 蛋白」，
+   拿 13 去除会把个数少算一半 */
+const EGG_PROTEIN = 6.5;
+const WHEY_SCOOP_PROTEIN = 24;      // 1 勺 30g × 80% 蛋白
+
+/**
+ * 把一个大缺口拆成几样常见食物的组合。
+ * 缺 304g 碳水时说「约 1174g 米饭」等于没说 —— 2 斤 3 两米饭没人这么吃。
+ * 每个方案返回它实际能补上的量，不夸大。
+ */
+function comboAdvice(gap, key, plans) {
+  return plans.map(plan => {
+    let got = 0;
+    const parts = plan.items.map((it, i) => {
+      const f = getFood(it.id);
+      if (!f || !f[key]) return '';
+      const need = gap * plan.w[i];
+      if (it.piece) {                                   // 香蕉这种按「根」说更好执行
+        const cnt = Math.max(1, Math.round(need / (f[key] * it.piece / 100)));
+        got += f[key] * it.piece * cnt / 100;
+        return cnt + ' ' + it.piece_unit + it.short;
+      }
+      const step = it.step || 50;
+      const g = Math.max(step, Math.round(need / f[key] * 100 / step) * step);
+      got += f[key] * g / 100;
+      return it.short + ' ' + g + 'g';
+    }).filter(Boolean);
+    return { text: parts.join(' + '), got: Math.round(got) };
+  });
+}
+
+const CARB_PLANS = [
+  { w: [0.45, 0.25, 0.30], items: [
+    { id: 'rice', short: '米饭', step: 50 },
+    { id: 'banana', short: '香蕉', piece: 120, piece_unit: '根' },
+    { id: 'oats', short: '燕麦(干)', step: 10 }] },
+  { w: [0.40, 0.30, 0.30], items: [
+    { id: 'sweet-potato', short: '红薯', step: 50 },
+    { id: 'whole-bread', short: '全麦面包', step: 30 },
+    { id: 'rice', short: '米饭', step: 50 }] },
+  { w: [0.55, 0.45], items: [
+    { id: 'noodle', short: '面条', step: 50 },
+    { id: 'banana', short: '香蕉', piece: 120, piece_unit: '根' }] }
+];
+
+const FAT_PLANS = [
+  { w: [0.5, 0.5], items: [
+    { id: 'almond', short: '巴旦木', step: 10 },
+    { id: 'olive-oil', short: '橄榄油', step: 5 }] },
+  { w: [0.6, 0.4], items: [
+    { id: 'peanut-butter', short: '花生酱', step: 10 },
+    { id: 'walnut', short: '核桃仁', step: 10 }] }
+];
+
 /** 根据缺口给出补齐建议 */
 function fillGapAdvice(target, actual) {
   const gapP = target.protein - actual.p;
@@ -1484,13 +1375,26 @@ function fillGapAdvice(target, actual) {
   }
   if (gapP >= 20) {
     const g = Math.round(gapP / 31 * 100);
-    tips.push({ level: 'todo', text: '蛋白还差 ' + Math.round(gapP) + 'g。相当于 ' + g + 'g 鸡胸肉，或 1 勺蛋白粉 + ' + Math.max(0, Math.round((gapP - 24) / 13)) + ' 个鸡蛋。' });
+    const eggs = Math.max(0, Math.round((gapP - WHEY_SCOOP_PROTEIN) / EGG_PROTEIN));
+    tips.push({ level: 'todo', text: '蛋白还差 ' + Math.round(gapP) + 'g。相当于 ' + g + 'g 鸡胸肉，或 1 勺蛋白粉 + ' + eggs + ' 个鸡蛋。' });
   }
   if (gapC >= 40 && gapK > 100) {
-    tips.push({ level: 'todo', text: '碳水还差 ' + Math.round(gapC) + 'g。约 ' + Math.round(gapC / 25.9 * 100) + 'g 米饭或 ' + Math.round(gapC / 20 * 100) + 'g 红薯。' });
+    if (gapC > 150) {
+      const cb = comboAdvice(gapC, 'c', CARB_PLANS);
+      tips.push({ level: 'todo', text: '碳水还差 ' + Math.round(gapC) + 'g，一样主食吃不下，分开配：' +
+        cb.map(x => x.text + '（约 ' + x.got + 'g）').join('；或 ') + '。' });
+    } else {
+      tips.push({ level: 'todo', text: '碳水还差 ' + Math.round(gapC) + 'g。约 ' + Math.round(gapC / 25.9 * 100) + 'g 米饭或 ' + Math.round(gapC / 20 * 100) + 'g 红薯。' });
+    }
   }
   if (gapF >= 15 && gapK > 100) {
-    tips.push({ level: 'todo', text: '脂肪还差 ' + Math.round(gapF) + 'g。一小把巴旦木（约 ' + Math.round(gapF / 50 * 100) + 'g）就能补上。' });
+    if (gapF > 40) {
+      const fb = comboAdvice(gapF, 'f', FAT_PLANS);
+      tips.push({ level: 'todo', text: '脂肪还差 ' + Math.round(gapF) + 'g，一次吃这么多坚果胃受不了，分开配：' +
+        fb.map(x => x.text + '（约 ' + x.got + 'g）').join('；或 ') + '。' });
+    } else {
+      tips.push({ level: 'todo', text: '脂肪还差 ' + Math.round(gapF) + 'g。一小把巴旦木（约 ' + Math.round(gapF / 50 * 100) + 'g）就能补上。' });
+    }
   }
   if (actual.kcal > 0 && Math.abs(gapK) < 150 && gapP < 15) {
     tips.push({ level: 'ok', text: '今天的热量和三大营养素都落在目标范围内，保持住。' });
@@ -1503,8 +1407,8 @@ function fillGapAdvice(target, actual) {
 
 module.exports = {
   ACTIVITY, GOALS, FOODS, FOOD_CATS,
-  bmr, tdee, leanMass, goalDef, dailyTargets, mealSplit,
-  getFood, foodAmount, sumDay, fillGapAdvice
+  bmr, tdee, leanMass, goalDef, dailyTargets, mealSplit, allocate,
+  getFood, foodAmount, sumDay, fillGapAdvice, comboAdvice
 };
 
 return module.exports;})();
@@ -1519,9 +1423,9 @@ const EX = require('./exercises.js');
 
 function ratio(a, b) { return b ? Math.round(a / b * 100) / 100 : 0; }
 
-/** 肌群容量诊断（传入哪段时间的 session 由调用方决定，见 analyze 的滚动 7 天窗口） */
-function volumeAudit(weekSessions, bodyWeight) {
-  const v = P.volumeByMuscle(weekSessions, EX.getExercise, bodyWeight);
+/** 肌群周容量诊断 */
+function volumeAudit(weekSessions) {
+  const v = P.volumeByMuscle(weekSessions, EX.getExercise);
   const rows = [];
   Object.keys(EX.VOLUME_LANDMARKS).forEach(m => {
     const lm = EX.VOLUME_LANDMARKS[m];
@@ -1573,8 +1477,8 @@ function patternAudit(weekSessions) {
   return c;
 }
 
-/** 找出正在停滞的动作。判据见 progression.detectStall —— 已收紧到 4 次 + 2 周 + 双路无进展 */
-function stallAudit(allSessions, bodyWeight) {
+/** 找出正在停滞的动作 */
+function stallAudit(allSessions) {
   const byEx = {};
   (allSessions || []).forEach(s => {
     (s.entries || []).forEach(en => {
@@ -1585,89 +1489,61 @@ function stallAudit(allSessions, bodyWeight) {
   });
   const out = [];
   Object.keys(byEx).forEach(id => {
-    const ex = EX.getExercise(id);
-    if (!ex) return;
     const hist = byEx[id];
-    const st = P.detectStall(hist, ex, bodyWeight);
-    if (st.stalled) {
-      out.push({
-        id: id, name: ex.name, trendPct: st.trendPct,
-        e1rm: Math.round(P.bestScore(hist[0].sets, ex, bodyWeight) * 10) / 10,
-        unit: P.unitOf(ex), sessions: hist.length, spanDays: st.spanDays, reason: st.reason
-      });
+    if (hist.length < 3) return;
+    const st = P.detectStall(hist, 3);
+    const ex = EX.getExercise(id);
+    if (st.stalled && ex) {
+      out.push({ id: id, name: ex.name, trendPct: st.trendPct, e1rm: P.bestE1RM(hist[0].sets), sessions: hist.length });
     }
   });
   return out.sort((a, b) => a.trendPct - b.trendPct);
 }
 
-/** 平均 RPE */
+/**
+ * 平均 RPE。
+ * 力竭组（type==='failure'）天然就是 RPE 10，是有意为之的一两组，
+ * 算进平均值会把整周的强度判定往上拽，误报「几乎每组都在拼力竭」。
+ * 所以统计时把它们排除；它们的容量照常计入（workingSets 不变）。
+ * 老数据没有 type 字段，走 undefined 分支，行为与改动前完全一致。
+ */
 function avgRpe(sessions) {
   let sum = 0, n = 0;
   (sessions || []).forEach(s => (s.entries || []).forEach(en =>
-    P.workingSets(en.sets).forEach(x => { if (x.rpe > 0) { sum += x.rpe; n++; } })));
+    P.workingSets(en.sets).forEach(x => {
+      if (x.type === 'failure') return;
+      if (x.rpe > 0) { sum += x.rpe; n++; }
+    })));
   return n ? Math.round(sum / n * 10) / 10 : 0;
 }
 
 /**
  * 主入口
- *
- * 关于时间窗口 —— 这里有两套口径，别混：
- *  · **滚动 7 天**（今天往前数 7 天）：用于肌群容量诊断。
- *    容量基准 MEV/MAV/MRV 本来就是「每周」的量，拿「自然周至今」去比会导致周一必然报红 ——
- *    周一只练了胸，背和腿当然是 0 组，但那不是问题，只是这周才刚开始。
- *  · **自然周**（周一至今）：用于「本周计划完成度」和「近 8 周吨位趋势」，这两处必须对齐日历。
- *
- * @param ctx { weekSessions, prevWeekSessions, allSessions, rollingSessions, schedule, profile, bodyLog, now }
+ * @param ctx { weekSessions, prevWeekSessions, allSessions, schedule, profile, bodyLog }
  */
 function analyze(ctx) {
   const week = ctx.weekSessions || [];
   const prev = ctx.prevWeekSessions || [];
   const all = ctx.allSessions || [];
   const profile = ctx.profile || {};
-  const bw = parseFloat(profile.weight) || 0;
-  const now = ctx.now || new Date();
-  const isoDay = (function () { const d = now.getDay(); return d === 0 ? 7 : d; })();
-
-  // 滚动 7 天窗口：调用方没给就自己算
-  const rolling = ctx.rollingSessions || (function () {
-    const from = new Date(now.getTime() - 6 * 86400000);
-    const key = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    const lo = key(from), hi = key(now);
-    return all.filter(s => s.date >= lo && s.date <= hi);
-  })();
-
-  // 周一到周六，滚动窗口里必然混着上周的尾巴，容量结论没有那么硬 —— 最高只报 warn。
-  // 只有周日（一个完整周期真的走完了）才允许 critical。
-  const allowCritical = isoDay === 7;
-  const lv = level => (level === 'critical' && !allowCritical) ? 'warn' : level;
-
   const tips = [];
-  const add = (level, tag, title, text) => tips.push({ level: lv(level), tag: tag, title: title, text: text });
+  const add = (level, tag, title, text) => tips.push({ level: level, tag: tag, title: title, text: text });
 
   /* ---- 0. 数据量不足 ---- */
   if (all.length === 0) {
     add('info', '开始', '先练起来', '还没有任何训练记录。到「计划」页选一个模板套用到周计划，然后回训练页点「开始训练」，记满 2 周之后这里就会给出针对你的容量、频率和渐进建议。');
-    return { tips: tips, volume: volumeAudit(rolling, bw), freq: {}, pattern: patternAudit(rolling), stalls: [], score: 0, window: 'rolling7' };
+    return { tips: tips, volume: volumeAudit(week), freq: {}, pattern: patternAudit(week), stalls: [], score: 0 };
   }
 
-  /* ---- 1. 训练频率与一致性（按已经过去的天数折算，周一完成 1/3 不算落后）---- */
+  /* ---- 1. 训练频率与一致性 ---- */
   const planned = Object.values((ctx.schedule || {}).days || {}).filter(Boolean).length;
   const actual = week.length;
-  if (planned > 0) {
-    const doneRate = actual / planned;
-    const timeRate = isoDay / 7;
-    if (actual >= planned) {
-      add('ok', '一致性', '本周计划完成', '计划 ' + planned + ' 练，实际完成 ' + actual + ' 练。执行率是所有变量里最重要的一个，保持住。');
-    } else if (doneRate < timeRate - 0.25) {
-      // 落后进度四分之一以上才提醒，避免周中正常节奏被当成掉队
-      const shouldBy = Math.floor(planned * timeRate);
-      add('warn', '一致性', '训练进度落后于计划',
-        '计划每周 ' + planned + ' 练，到' + ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'][isoDay] +
-        '正常应该完成 ' + shouldBy + ' 练左右，实际 ' + actual + ' 练。' +
-        '如果每周都欠，说明计划排太满了 —— 与其长期欠账，不如直接把计划改成 ' + Math.max(actual, 3) + ' 天，做得到的计划才有渐进可言。');
-    } else if (isoDay >= 6 && actual >= Math.max(1, planned - 1)) {
-      add('ok', '一致性', '本周基本按计划走完', '计划 ' + planned + ' 练，完成 ' + actual + ' 练。');
-    }
+  if (planned > 0 && actual < planned - 1) {
+    add('warn', '一致性', '本周训练次数没跟上计划',
+      '计划 ' + planned + ' 练，本周实际完成 ' + actual + ' 练。长期做不满就说明计划排太满了 —— 与其每周欠 2 练，不如直接把计划改成 ' +
+      Math.max(actual, 3) + ' 天，做得到的计划才有渐进可言。');
+  } else if (planned > 0 && actual >= planned) {
+    add('ok', '一致性', '本周计划完成', '计划 ' + planned + ' 练，实际完成 ' + actual + ' 练。执行率是所有变量里最重要的一个，保持住。');
   }
 
   // 距上次训练间隔
@@ -1679,45 +1555,45 @@ function analyze(ctx) {
     }
   }
 
-  /* ---- 2. 容量诊断（滚动 7 天）---- */
-  const vol = volumeAudit(rolling, bw);
-  const freq = frequencyAudit(rolling);
+  /* ---- 2. 容量诊断 ---- */
+  const vol = volumeAudit(week);
+  const freq = frequencyAudit(week);
   const lows = vol.filter(r => (r.status === 'low' || r.status === 'none') && r.mev > 0);
   const highs = vol.filter(r => r.status === 'high');
 
   if (lows.length) {
     const names = lows.slice(0, 3).map(r => r.name + '(' + r.sets + '/' + r.mev + '组)').join('、');
-    add('critical', '容量', '有肌群近 7 天容量低于最小有效量',
-      names + ' 最近 7 天的组数没达到能产生增长的下限。给这些肌群每周补 ' +
+    add('critical', '容量', '有肌群周容量低于最小有效量',
+      names + ' 本周的组数没达到能产生增长的下限。给这些肌群每周补 ' +
       Math.max(2, Math.round(lows[0].mev - lows[0].sets)) + ' 组左右，可以直接加在现有训练日的末尾，不必单开一天。');
   }
   if (highs.length) {
     add('warn', '容量', '有肌群超过最大可恢复量',
       highs.map(r => r.name + '(' + r.sets + '组，上限 ' + r.mrv + ')').join('、') +
-      ' 已经超过一周能恢复的量（按最近 7 天统计）。超量的部分不会变成额外增长，只会拖慢其他肌群的恢复。砍掉最没感觉的那 2-3 组。');
+      ' 已经超过一周能恢复的量。超量的部分不会变成额外增长，只会拖慢其他肌群的恢复。砍掉最没感觉的那 2-3 组。');
   }
 
   // 频率
   const under = Object.keys(freq).filter(m => freq[m] === 1 && (EX.VOLUME_LANDMARKS[m] || {}).mev >= 8);
-  if (under.length >= 3 && rolling.length >= 3) {
+  if (under.length >= 3 && week.length >= 3) {
     add('info', '频率', '多数肌群每周只练 1 次',
-      '同样的容量拆成 2 次练，蛋白质合成的窗口能开两回，增长通常更好。' +
+      '同样的周容量拆成 2 次练，蛋白质合成的窗口能开两回，增长通常更好。' +
       under.slice(0, 3).map(m => EX.MUSCLES[m].name).join('、') +
       ' 都是每周 1 次。考虑把五分化换成上下肢分化或 PPL 跑两轮。');
   }
 
-  /* ---- 3. 动作模式平衡（滚动 7 天）---- */
-  const pat = patternAudit(rolling);
+  /* ---- 3. 动作模式平衡 ---- */
+  const pat = patternAudit(week);
   if (pat.push >= 6 && pat.pull > 0) {
     const r = ratio(pat.push, pat.pull);
     if (r > 1.3) {
       add('warn', '平衡', '推的组数明显多于拉',
-        '最近 7 天推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组（' + r + ':1）。推多拉少会让肩前引、含胸，久了容易肩峰撞击。' +
+        '本周推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组（' + r + ':1）。推多拉少会让肩前引、含胸，久了容易肩峰撞击。' +
         '把拉的组数补到至少和推持平，面拉和反向飞鸟是补起来最省力的。');
     } else if (r < 0.8) {
-      add('info', '平衡', '拉的组数多于推', '最近 7 天推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组。这个方向问题不大，姿态上反而更安全，但胸和三角前束的容量记得别掉到 MEV 以下。');
+      add('info', '平衡', '拉的组数多于推', '本周推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组。这个方向问题不大，姿态上反而更安全，但胸和三角前束的容量记得别掉到 MEV 以下。');
     } else {
-      add('ok', '平衡', '推拉比例健康', '最近 7 天推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组，比例 ' + r + ':1，接近理想的 1:1。');
+      add('ok', '平衡', '推拉比例健康', '本周推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组，比例 ' + r + ':1，接近理想的 1:1。');
     }
   }
   if (pat.squat + pat.hinge > 0 && pat.hinge < pat.squat * 0.4 && pat.squat >= 6) {
@@ -1727,34 +1603,33 @@ function analyze(ctx) {
   }
 
   /* ---- 4. 强度 / RPE ---- */
-  const rpe = avgRpe(rolling);
+  const rpe = avgRpe(week);
   if (rpe > 0) {
     if (rpe < 7) {
       add('warn', '强度', '训练强度偏低',
-        '最近 7 天平均 RPE ' + rpe + '，意味着每组还剩 3 次以上的储备。离力竭太远的组对增长贡献很小，把主要动作的 RPE 推到 8-9（剩 1-2 次）。');
+        '本周平均 RPE ' + rpe + '，意味着每组还剩 3 次以上的储备。离力竭太远的组对增长贡献很小，把主要动作的 RPE 推到 8-9（剩 1-2 次）。');
     } else if (rpe > 9.3) {
       add('warn', '强度', '几乎每组都在拼力竭',
-        '最近 7 天平均 RPE ' + rpe + '。长期贴着力竭练，疲劳积累远快于增长，也最容易受伤。复合动作留 1-2 次储备（RPE 8-9），把力竭留给最后一组孤立动作。');
+        '本周平均 RPE ' + rpe + '。长期贴着力竭练，疲劳积累远快于增长，也最容易受伤。复合动作留 1-2 次储备（RPE 8-9），把力竭留给最后一组孤立动作。');
     } else {
-      add('ok', '强度', '强度控制得当', '最近 7 天平均 RPE ' + rpe + '，落在 7-9 的有效区间。');
+      add('ok', '强度', '强度控制得当', '本周平均 RPE ' + rpe + '，落在 7-9 的有效区间。');
     }
   }
 
   /* ---- 5. 停滞 ---- */
-  const stalls = stallAudit(all, bw);
+  const stalls = stallAudit(all);
   if (stalls.length) {
     const s0 = stalls[0];
-    // 停滞是训练里的常态，不是急症 —— 用 warn 而不是 critical
-    add('warn', '停滞', stalls.length + ' 个动作出现停滞',
-      s0.name + '：' + s0.reason +
-      (stalls.length > 1 ? '；另外还有 ' + stalls.slice(1, 3).map(x => x.name).join('、') : '') +
-      '。标准处理是先减载：降到当前重量的 90% 做满' + s0.unit + '数，1-2 周后再冲。如果减载后还是不动，问题多半在睡眠、热量或该动作的容量上。');
+    add('critical', '停滞', stalls.length + ' 个动作出现停滞',
+      s0.name + ' 最近 3 次的估算 1RM 变化 ' + s0.trendPct + '%' +
+      (stalls.length > 1 ? '，另外还有 ' + stalls.slice(1, 3).map(x => x.name).join('、') : '') +
+      '。停滞的标准处理是先减载：降到当前重量的 90% 做满次数，1-2 周后再冲。如果减载后还是不动，问题多半在睡眠、热量或该动作的容量上。');
   } else if (all.length >= 6) {
     add('ok', '进步', '主要动作都在往上走', '最近几次训练里没有检测到停滞的动作，当前的渐进节奏是有效的，不用改。');
   }
 
   /* ---- 6. 训练时长 ---- */
-  const durations = rolling.filter(s => s.endTime && s.startTime).map(s => (s.endTime - s.startTime) / 60000);
+  const durations = week.filter(s => s.endTime && s.startTime).map(s => (s.endTime - s.startTime) / 60000);
   if (durations.length >= 2) {
     const avgDur = Math.round(durations.reduce((a, b) => a + b, 0) / durations.length);
     if (avgDur > 100) {
@@ -1821,20 +1696,10 @@ function analyze(ctx) {
   tips.sort((a, b) => order[a.level] - order[b.level]);
 
   let score = 100;
-  tips.forEach(t => {
-    if (t.level === 'critical') score -= 18;
-    else if (t.level === 'warn') score -= (allowCritical ? 9 : 5);  // 周内的 warn 多半是「周期还没走完」，别扣太狠
-    else if (t.level === 'info') score -= 3;
-    else if (t.level === 'ok') score += 2;                          // 做对的事也该加分
-  });
+  tips.forEach(t => { if (t.level === 'critical') score -= 18; else if (t.level === 'warn') score -= 9; else if (t.level === 'info') score -= 3; });
   score = Math.max(20, Math.min(100, score));
 
-  return {
-    tips: tips, volume: vol, freq: freq, pattern: pat, stalls: stalls,
-    score: score, avgRpe: rpe,
-    window: 'rolling7', allowCritical: allowCritical, isoDay: isoDay,
-    rollingCount: rolling.length, weekCount: week.length
-  };
+  return { tips: tips, volume: vol, freq: freq, pattern: pat, stalls: stalls, score: score, avgRpe: rpe };
 }
 
 module.exports = { analyze, volumeAudit, frequencyAudit, patternAudit, stallAudit, avgRpe };
@@ -1855,14 +1720,18 @@ const K = {
   NUTRI:    'fp_nutrition',
   BODY:     'fp_body',
   FAVS:     'fp_favs',
-  EXPORTED: 'fp_lastExport'
+  EXPORTED: 'fp_lastExport',
+  CUSTOM:   'fp_customfoods',   // 用户自建食物
+  UNDO:     'fp_undo'           // 导入前的自动留底，供「撤销导入」用一次
 };
 
 const DEFAULT_PROFILE = {
   gender: 'male', age: 28, height: 175, weight: 70, bodyFat: null,
   activity: 1.375, goal: 'bulk', experience: 'novice',
-  trainDays: 4, restTimer: 120
+  trainDays: 4, restTimer: 120, restSound: true
 };
+/* restSound 是后加的字段：老 profile 里没有这个 key，
+   getProfile 会用 DEFAULT_PROFILE 兜底成 true，老数据和老备份都不受影响。 */
 
 /** localStorage 在隐私模式/配额满时会抛异常，全部包起来 */
 function read(key, fallback) {
@@ -1913,17 +1782,23 @@ function sessionsSince(days) {
   return getSessions().filter(s => s.date >= from);
 }
 
-/** 某动作的历史记录，最新在前 */
+/**
+ * 某动作的历史记录，最新在前。
+ * 一次训练里同一个动作可能出现多次（比如分两轮做、或者超级组里重复安排），
+ * 老实现用 .find 只取第一条，后面的组会被静默丢掉 —— 这里把所有条目的有效组合并。
+ */
 function historyOf(exerciseId, limit) {
   const out = [];
   const all = getSessions();
   for (let i = 0; i < all.length; i++) {
     const s = all[i];
-    const en = (s.entries || []).find(e => e.exerciseId === exerciseId);
-    if (en && (en.sets || []).some(x => x.done)) {
-      out.push({ date: s.date, sessionId: s.id, sets: en.sets.filter(x => x.done && !x.warmup) });
-      if (limit && out.length >= limit) break;
-    }
+    const ens = (s.entries || []).filter(e => e.exerciseId === exerciseId);
+    if (!ens.length) continue;
+    let sets = [];
+    ens.forEach(en => { sets = sets.concat((en.sets || []).filter(x => x.done && !x.warmup)); });
+    if (!sets.length) continue;
+    out.push({ date: s.date, sessionId: s.id, sets: sets });
+    if (limit && out.length >= limit) break;
   }
   return out;
 }
@@ -1949,6 +1824,42 @@ function saveNutriDay(dateK, day) {
 }
 function getNutriAll() { return read(K.NUTRI, {}); }
 
+/**
+ * 过去 days 天里出现频次最高的食物。
+ * 直接把「最近一次记录的那条 item」整个带回来，重新加入时原样复制 ——
+ * 这样即使那个自定义食物后来被删了，或者食物库改了数值，也不会算错或者加不进去。
+ */
+function frequentFoods(days, limit) {
+  const all = getNutriAll();
+  const from = util.dateKey(util.addDays(new Date(), -((days || 30) - 1)));
+  const map = {};
+  Object.keys(all).forEach(d => {
+    if (d < from) return;
+    (all[d].items || []).forEach(it => {
+      const key = it.id || it.name;
+      if (!key) return;
+      const m = map[key] || (map[key] = { key: key, name: it.name, n: 0, date: '', item: it });
+      m.n++;
+      if (d >= m.date) { m.date = d; m.item = it; }
+    });
+  });
+  // 次数相同的按最近吃过的排前面；日期也相同就判平（比较器必须自洽，否则排序结果不稳定）
+  return Object.keys(map).map(k => map[k])
+    .sort((a, b) => (b.n - a.n) || (a.date === b.date ? 0 : (b.date > a.date ? 1 : -1)))
+    .slice(0, limit || 8);
+}
+
+/* ------------------ 自定义食物 ------------------ */
+function getCustomFoods() { return read(K.CUSTOM, []); }
+function saveCustomFood(f) {
+  const l = getCustomFoods();
+  const i = l.findIndex(x => x.id === f.id);
+  if (i >= 0) l[i] = f; else l.push(f);
+  write(K.CUSTOM, l);
+  return l;
+}
+function deleteCustomFood(id) { write(K.CUSTOM, getCustomFoods().filter(f => f.id !== id)); }
+
 /* ------------------ Body ------------------ */
 function getBodyLog() { return read(K.BODY, []); }
 function addBodyLog(weight, dateK) {
@@ -1958,7 +1869,9 @@ function addBodyLog(weight, dateK) {
   if (i >= 0) list[i].weight = weight; else list.push({ date: d, weight: weight });
   list.sort((a, b) => a.date > b.date ? 1 : -1);
   write(K.BODY, list);
-  saveProfile({ weight: weight });
+  // 只有补的是最新一条时才同步档案里的「当前体重」。
+  // 否则补记上周的体重会把当前体重改成过去的值，BMR / TDEE / 全部营养目标跟着一起错。
+  if (list.length && list[list.length - 1].date === d) saveProfile({ weight: weight });
   return list;
 }
 
@@ -1977,20 +1890,146 @@ function exportAll() {
   return JSON.stringify({
     v: 1, exportedAt: Date.now(),
     profile: getProfile(), sessions: getSessions(), schedule: getSchedule(),
-    nutrition: getNutriAll(), body: getBodyLog(), favs: getFavs()
+    nutrition: getNutriAll(), body: getBodyLog(), favs: getFavs(),
+    customFoods: getCustomFoods()          // 老版本没有这个字段，读的时候按缺省空数组处理
   });
 }
 
-function importAll(json) {
+/** 两条 items 列表是不是同一份数据（同一天在两台设备上各存了一次） */
+function sameItems(a, b) {
+  a = a || []; b = b || [];
+  if (a.length !== b.length) return false;
+  const sig = x => [x.id, x.name, x.grams, x.kcal].join('|');
+  for (let i = 0; i < a.length; i++) if (sig(a[i]) !== sig(b[i])) return false;
+  return true;
+}
+
+/**
+ * 合并导入：把备份里的记录并进当前设备，而不是整体覆盖。
+ * - 训练：按 id 去重，同 id 取 endTime 更晚的那份（后结束的一定是后编辑的）
+ * - 体重：按日期去重，同一天以备份里的为准
+ * - 饮食：按日期合并；两边完全相同视为同一份数据只留一份，否则两边的 items 都保留
+ * - 收藏 / 自定义食物：取并集
+ * - profile 和 schedule 属于「设置」不属于「记录」，合并时保留本机的，不被备份覆盖
+ */
+function mergeAll(d) {
+  const byId = {};
+  getSessions().forEach(s => { byId[s.id] = s; });
+  (d.sessions || []).forEach(s => {
+    const cur = byId[s.id];
+    if (!cur || (s.endTime || 0) > (cur.endTime || 0)) byId[s.id] = s;
+  });
+  const sessions = Object.keys(byId).map(k => byId[k])
+    .sort((a, b) => (b.date === a.date ? (b.startTime || 0) - (a.startTime || 0) : (b.date > a.date ? 1 : -1)));
+  write(K.SESSIONS, sessions);
+
+  const body = getBodyLog().slice();
+  (d.body || []).forEach(x => {
+    const i = body.findIndex(y => y.date === x.date);
+    if (i >= 0) body[i] = x; else body.push(x);
+  });
+  body.sort((a, b) => a.date > b.date ? 1 : -1);
+  write(K.BODY, body);
+
+  const nutri = getNutriAll();
+  Object.keys(d.nutrition || {}).forEach(day => {
+    const incoming = (d.nutrition[day] || {}).items || [];
+    const mine = (nutri[day] || {}).items || [];
+    if (!mine.length) nutri[day] = { items: incoming.slice() };
+    else if (sameItems(mine, incoming)) nutri[day] = { items: mine };
+    else nutri[day] = { items: mine.concat(incoming) };
+  });
+  write(K.NUTRI, nutri);
+
+  const favs = getFavs().slice();
+  (d.favs || []).forEach(id => { if (favs.indexOf(id) < 0) favs.push(id); });
+  write(K.FAVS, favs);
+
+  const cf = getCustomFoods().slice();
+  (d.customFoods || []).forEach(f => { if (!cf.some(x => x.id === f.id)) cf.push(f); });
+  write(K.CUSTOM, cf);
+
+  return true;
+}
+
+/**
+ * 导入。mode: 'replace'（默认，行为与老版本一致）或 'merge'。
+ * 无论哪种都先把当前数据整份留底到 fp_undo，导错了还能撤回一次。
+ */
+function importAll(json, mode) {
   const d = typeof json === 'string' ? JSON.parse(json) : json;
   if (!d || !d.v) throw new Error('数据格式不正确');
-  if (d.profile)   write(K.PROFILE, d.profile);
-  if (d.sessions)  write(K.SESSIONS, d.sessions);
-  if (d.schedule)  write(K.SCHEDULE, d.schedule);
-  if (d.nutrition) write(K.NUTRI, d.nutrition);
-  if (d.body)      write(K.BODY, d.body);
-  if (d.favs)      write(K.FAVS, d.favs);
+  write(K.UNDO, { at: Date.now(), data: exportAll() });
+  if (mode === 'merge') return mergeAll(d);
+  if (d.profile)     write(K.PROFILE, d.profile);
+  if (d.sessions)    write(K.SESSIONS, d.sessions);
+  if (d.schedule)    write(K.SCHEDULE, d.schedule);
+  if (d.nutrition)   write(K.NUTRI, d.nutrition);
+  if (d.body)        write(K.BODY, d.body);
+  if (d.favs)        write(K.FAVS, d.favs);
+  if (d.customFoods) write(K.CUSTOM, d.customFoods);
   return true;
+}
+
+function getUndo() { return read(K.UNDO, null); }
+/** 撤销上一次导入：把留底数据写回去，然后把留底清掉（只能撤一次） */
+function undoImport() {
+  const u = getUndo();
+  if (!u || !u.data) return false;
+  const d = JSON.parse(u.data);
+  if (d.profile)     write(K.PROFILE, d.profile);
+  write(K.SESSIONS, d.sessions || []);
+  write(K.SCHEDULE, d.schedule || { planId: null, planName: '', days: {} });
+  write(K.NUTRI, d.nutrition || {});
+  write(K.BODY, d.body || []);
+  write(K.FAVS, d.favs || []);
+  write(K.CUSTOM, d.customFoods || []);
+  remove(K.UNDO);
+  return true;
+}
+
+/* ------------------ 影子备份（IndexedDB） ------------------
+   localStorage 是 iOS 清理网页存储时第一个被端掉的。IndexedDB 用的是另一套配额，
+   同时被清的概率低一些，所以每次保存训练后往这里丢一份完整快照，保留最近 3 份。
+   全部用原生 API，不引依赖；任何一步失败都静默放弃，绝不影响主流程。 */
+const IDB_NAME = 'tieguan', IDB_STORE = 'backups', IDB_KEEP = 3;
+
+function idbOpen() {
+  return new Promise((res, rej) => {
+    const idb = typeof indexedDB !== 'undefined' ? indexedDB : null;
+    if (!idb) { rej(new Error('no-idb')); return; }
+    const r = idb.open(IDB_NAME, 1);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE, { keyPath: 'at' });
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error || new Error('idb-open'));
+  });
+}
+
+function shadowSave() {
+  return idbOpen().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    const st = tx.objectStore(IDB_STORE);
+    st.put({ at: Date.now(), sessions: getSessions().length, data: exportAll() });
+    const all = st.getAll();
+    all.onsuccess = () => {
+      const list = (all.result || []).sort((a, b) => b.at - a.at);
+      list.slice(IDB_KEEP).forEach(x => st.delete(x.at));   // 只留最近 IDB_KEEP 份
+    };
+    tx.oncomplete = () => { db.close(); res(true); };
+    tx.onerror = () => { db.close(); rej(tx.error); };
+  })).catch(() => false);
+}
+
+function shadowList() {
+  return idbOpen().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const all = tx.objectStore(IDB_STORE).getAll();
+    all.onsuccess = () => { db.close(); res((all.result || []).sort((a, b) => b.at - a.at)); };
+    all.onerror = () => { db.close(); rej(all.error); };
+  })).catch(() => []);
 }
 
 function clearAll() { Object.keys(K).forEach(k => remove(K[k])); }
@@ -2024,10 +2063,13 @@ module.exports = {
   getSessions, saveSession, deleteSession, getSession, sessionsSince, historyOf,
   getActive, setActive, clearActive,
   getSchedule, saveSchedule,
-  getNutriDay, saveNutriDay, getNutriAll,
+  getNutriDay, saveNutriDay, getNutriAll, frequentFoods,
+  getCustomFoods, saveCustomFood, deleteCustomFood,
   getBodyLog, addBodyLog,
   getFavs, toggleFav,
-  exportAll, importAll, clearAll, usageKB,
+  exportAll, importAll, mergeAll, clearAll, usageKB,
+  getUndo, undoImport,
+  shadowSave, shadowList,
   markExported, lastExported, backupDue, daysSinceExport
 };
 
@@ -2046,22 +2088,6 @@ const ADV   = require('./advisor.js');
 const DB    = require('./storage.js');
 
 const esc = util.esc;
-
-/* 自重动作要按「体重 × 系数 + 额外负重」折算有效负荷。
-   progression 是纯函数模块，体重必须从这里读出来再传进去。 */
-const BW = () => parseFloat(DB.getProfile().weight) || 0;
-const exOf = id => EX.getExercise(id);
-/** 一次训练的总吨位（逐个动作按各自类型折算） */
-const sessionTon = (s, bw) => (s.entries || []).reduce(
-  (a, e) => a + P.sessionVolume(e, exOf(e.exerciseId), bw), 0);
-/** 一组的显示文案：自重 / 负重 / 重量，秒 / 次 */
-function setText(st, ex) {
-  const u = EX.unitName(ex);
-  const w = parseFloat(st.weight) || 0;
-  if (ex && ex.bodyweight) return (w ? '+' + w + 'kg' : '自重') + '×' + (st.reps || 0) + u;
-  if (ex && ex.unit === 'sec') return (st.reps || 0) + u;
-  return (st.weight === '' || st.weight == null ? 0 : st.weight) + '×' + (st.reps || 0) + u;
-}
 const $  = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
 
@@ -2070,7 +2096,7 @@ const S = {
   tab: 'home',
   stack: [],                 // [{view, p}]  p = 该子页的局部状态
   tabP: { home: {}, schedule: {}, stats: {}, nutrition: {}, profile: {} },  // 各 tab 的局部状态
-  restTimer: null, restLeft: 0, restTotal: 0,
+  restTimer: null, restEndAt: 0, restTotal: 0,
   clock: null
 };
 
@@ -2280,6 +2306,63 @@ function render(opts) {
   if (sc) sc.scrollTop = keepScroll;
   restoreFocus(focus);
   if (sc && sc.scrollTop !== keepScroll) sc.scrollTop = keepScroll;  // focus 可能把元素滚进视野，再压一次
+  saveNav();
+}
+
+/* ---------------- 导航状态持久化 ----------------
+   iOS 会把后台的 PWA 整个回收，再打开时是一张全新的页面，原来 S.stack 里的
+   位置就丢了 —— 练到一半切去微信回来，回到的是首页。
+   这里把当前 tab 和子页栈存进 sessionStorage，启动时恢复。
+   只存 view 名和能 JSON 化的 p 字段：picker 的 p.onOk 是回调，没法序列化，
+   遇到这种子页就在它之前截断，只恢复到父页。
+   训练对象不重复存一份，只存 id，恢复时从 localStorage 重新取当前的数据。 */
+const NAVK = 'fp_nav';
+
+function serializeP(p, view) {
+  const out = {};
+  for (const k in p) {
+    if (!Object.prototype.hasOwnProperty.call(p, k)) continue;
+    if (k.charAt(0) === '_') continue;            // _scroll / _sets 这类临时字段
+    const v = p[k];
+    if (typeof v === 'function') return null;     // 带回调 → 这一层不可恢复
+    if (k === 's') continue;                      // 训练数据另存 id
+    out[k] = v;
+  }
+  if (view === 'workout') out.sid = (p.s && p.s.id) || null;
+  return out;
+}
+
+function saveNav() {
+  try {
+    const stack = [];
+    for (let i = 0; i < S.stack.length; i++) {
+      const f = S.stack[i];
+      const sp = serializeP(f.p || {}, f.view);
+      if (!sp) break;                             // 截断，只恢复到父页
+      stack.push({ view: f.view, p: sp });
+    }
+    sessionStorage.setItem(NAVK, JSON.stringify({ tab: S.tab, stack: stack }));
+  } catch (e) {}
+}
+
+function restoreNav() {
+  let d = null;
+  try { d = JSON.parse(sessionStorage.getItem(NAVK) || 'null'); } catch (e) {}
+  if (!d) return;
+  if (d.tab && VIEWS[d.tab] && S.tabP[d.tab]) S.tab = d.tab;
+  const list = d.stack || [];
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    if (!f || !f.view || !VIEWS[f.view]) break;
+    const p = f.p || {};
+    if (f.view === 'workout') {
+      // 训练已经结束、或那条记录被删了，就别恢复到一个空壳页面
+      const s = p.isEdit ? DB.getSession(p.sid) : DB.getActive();
+      if (!s || (!p.isEdit && s.id !== p.sid)) break;
+      p.s = s;
+    }
+    S.stack.push({ view: f.view, p: p });
+  }
 }
 
 function screenHTML(title, body, isSub, headAct, fab) {
@@ -2306,6 +2389,9 @@ function tabbarHTML() {
    视图：训练首页
    ============================================================ */
 const VIEWS = {};
+
+/** 超过这个时长还没结束的 active，基本可以断定是忘了点完成 */
+const STALE_MS = 6 * 3600000;
 
 VIEWS.home = {
   title: () => '训练',
@@ -2334,12 +2420,24 @@ VIEWS.home = {
     // 进行中
     if (active) {
       let n = 0; (active.entries || []).forEach(e => { n += P.workingSets(e.sets).length; });
-      out += '<div class="card hl">' +
+      // 开了超过 6 小时基本就是忘了点「完成训练」，不提醒的话第二天还会挂在这里
+      const elapsed = active.startTime ? Date.now() - active.startTime : 0;
+      const stale = elapsed > STALE_MS;
+      const hrs = Math.floor(elapsed / 3600000);
+      out += '<div class="card ' + (stale ? 'wl' : 'hl') + '">' +
         '<div class="between"><div class="grow">' +
-          '<div class="row g8"><span class="live"></span><span class="h3">' + esc(active.name || '训练进行中') + '</span></div>' +
-          '<div class="sub mt8">' + (active.entries || []).length + ' 个动作 · 已完成 ' + n + ' 组</div>' +
+          '<div class="row g8"><span class="live' + (stale ? ' w' : '') + '"></span><span class="h3">' + esc(active.name || '训练进行中') + '</span></div>' +
+          '<div class="sub mt8">' + (active.entries || []).length + ' 个动作 · 已完成 ' + n + ' 组' +
+            (active.startTime ? ' · ' + util.fmtTime(active.startTime) + ' 开始' : '') + '</div>' +
         '</div><button class="btn pri sm" data-act="resume">继续</button></div>' +
-        '<button class="btn dgr xs mt12" data-act="discard">放弃这次训练</button></div>';
+        (stale
+          ? '<div class="sug dl mt12"><b>这次训练已经开始 ' + hrs + ' 小时了</b>' +
+              '<p>是不是忘了点「完成训练」？现在结束会按已经打勾的组保存，日期跨天时会问你算哪天。</p></div>' +
+            '<div class="row g10 mt12">' +
+              '<button class="btn dgr" data-act="discard">放弃</button>' +
+              '<button class="btn pri" data-act="finishStale">结束并保存</button></div>'
+          : '<button class="btn dgr xs mt12" data-act="discard">放弃这次训练</button>') +
+        '</div>';
     } else {
       const dayKey = (sc.days || {})[iso];
       const d = dayKey && sc.planId ? T.getDay(sc.planId, dayKey) : null;
@@ -2378,8 +2476,7 @@ VIEWS.home = {
     const ws = util.dateKey(util.weekStart(now));
     const week = sessions.filter(s => s.date >= ws);
     let ton = 0, sets = 0;
-    const bw = BW();
-    week.forEach(s => { ton += sessionTon(s, bw); (s.entries || []).forEach(e => { sets += P.workingSets(e.sets).length; }); });
+    week.forEach(s => (s.entries || []).forEach(e => { ton += P.sessionVolume(e); sets += P.workingSets(e.sets).length; }));
     const planned = Object.values(sc.days || {}).filter(Boolean).length;
 
     out += '<div class="sec">本周</div><div class="card"><div class="statrow">' +
@@ -2395,8 +2492,7 @@ VIEWS.home = {
     if (sessions.length) {
       out += '<div class="card">' + sessions.slice(0, 5).map(s => {
         let v = 0, n = 0;
-        v = sessionTon(s, bw);
-        (s.entries || []).forEach(e => { n += P.workingSets(e.sets).length; });
+        (s.entries || []).forEach(e => { v += P.sessionVolume(e); n += P.workingSets(e.sets).length; });
         return '<div class="li tap" data-act="session" data-id="' + esc(s.id) + '"><div class="grow">' +
           '<div class="row g8"><span class="h3">' + esc(s.name || '训练') + '</span>' +
           '<span class="tag">' + (s.date === today ? '今天' : s.date.slice(5).replace('-', '/')) + '</span></div>' +
@@ -2423,7 +2519,7 @@ VIEWS.home = {
 function buildEntry(exerciseId, setCount) {
   const ex = EX.getExercise(exerciseId);
   if (!ex) return null;
-  const sug = P.suggestNext(ex, DB.historyOf(exerciseId, 6), { targetSets: setCount, bodyWeight: BW() });
+  const sug = P.suggestNext(ex, DB.historyOf(exerciseId, 6), { targetSets: setCount });
   const n = setCount || sug.sets;
   const sets = [];
   for (let i = 0; i < n; i++) sets.push({ weight: sug.weight || '', reps: sug.reps || '', rpe: 0, done: false, warmup: false });
@@ -2432,42 +2528,49 @@ function buildEntry(exerciseId, setCount) {
 
 const RPE_OPTS = [0, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 
+/**
+ * 训练页。同一套渲染既用于「正在练」也用于「编辑已保存的训练」，靠 p.isEdit 区分：
+ * 编辑态不走计时器、不弹休息条、不写 fp_active，底部换成保存/取消，
+ * 顶部把「已练时长」换成可改的日期。其余（组行、加组删组、加动作、改名）完全复用。
+ */
 VIEWS.workout = {
-  title: p => (p.s && p.s.name) || '训练中',
+  title: p => p.isEdit ? '编辑训练' : ((p.s && p.s.name) || '训练中'),
   headAct: () => '<button data-act="rename">改名</button>',
   render(p) {
     const s = p.s;
-    const bw = BW();
+    const isEdit = !!p.isEdit;
+    const ss = supersetInfo(s.entries || []);
     let totalSets = 0, totalTon = 0;
     const cards = (s.entries || []).map((en, i) => {
       const ex = EX.getExercise(en.exerciseId);
       if (!ex) return '';
       const hist = DB.historyOf(en.exerciseId, 6);
-      const sug = P.suggestNext(ex, hist, { bodyWeight: bw });
+      const sug = P.suggestNext(ex, hist);
       const done = P.workingSets(en.sets);
-      const ton = done.reduce((a, x) => a + P.setVolume(x, ex, bw), 0);
+      const ton = done.reduce((a, x) => a + P.setVolume(x), 0);
       totalSets += done.length; totalTon += ton;
-      const pb = P.personalBest(hist, ex, bw);
+      const pb = P.personalBest(hist);
       const open = p.open === i;
 
-      return '<div class="card" style="padding:13px 11px">' +
+      return '<div class="card' + (ss[i] ? ' ss' : '') + '" style="padding:13px 11px">' +
         '<div class="between" data-act="toggleOpen" data-i="' + i + '"><div class="grow">' +
           '<div class="row g8 wrap"><span class="h3">' + esc(ex.name) + '</span>' +
+          (ss[i] ? '<span class="tag s">超级组 ' + ss[i].n + '</span>' : '') +
           '<span class="tag">' + esc((EX.EQUIPS.find(q => q.key === ex.equip) || {}).name || '') + '</span></div>' +
           '<div class="tiny mt4" data-sum="' + i + '">' + summaryText(ex, done.length, Math.round(ton)) + '</div>' +
         '</div><span class="muted" style="padding:0 4px">' + (open ? '⌃' : '⌄') + '</span></div>' +
 
-        '<div class="sug' + (sug.action === 'deload' ? ' dl' : '') + '" data-act="applySug" data-i="' + i + '">' +
-          '<div class="between"><b>' + esc(sug.title) + (sug.weight ? ' · ' + sug.weight + 'kg × ' + sug.reps : '') + '</b>' +
-          '<span class="tiny accent">套用 ›</span></div>' +
-          '<p>' + esc(sug.reason) + '</p></div>' +
+        // 编辑的是已经发生过的训练，「下一组练多重」的建议和「上次/PB」在这里没有意义，还容易误点
+        (isEdit ? '<div style="height:8px"></div>' :
+          '<div class="sug' + (sug.action === 'deload' ? ' dl' : '') + '" data-act="applySug" data-i="' + i + '">' +
+            '<div class="between"><b>' + esc(sug.title) + (sug.weight ? ' · ' + sug.weight + 'kg × ' + sug.reps : '') + '</b>' +
+            '<span class="tiny accent">套用 ›</span></div>' +
+            '<p>' + esc(sug.reason) + '</p></div>' +
 
-        (hist[0] ? '<div class="tiny">上次　' + esc(hist[0].date.slice(5).replace('-', '/') + ' · ' +
-            hist[0].sets.map(x => setText(x, ex)).join('  ')) + '</div>' : '') +
-        (pbText(pb, ex) ? '<div class="tiny">' + esc(pbText(pb, ex)) + '</div>' : '') +
+          (hist[0] ? '<div class="tiny">上次　' + esc(hist[0].date.slice(5).replace('-', '/') + ' · ' + hist[0].sets.map(x => x.weight + '×' + x.reps).join('  ')) + '</div>' : '') +
+          (pb.maxWeight ? '<div class="tiny">PB ' + pb.maxWeight + 'kg · 估算1RM ' + pb.maxE1RM + 'kg</div>' : '')) +
 
-        '<div class="sethead"><span>组</span><span>' + EX.loadLabel(ex) + '</span><span>' +
-          (ex.unit === 'sec' ? '秒数' : '次数') + '</span><span>RPE</span><span></span><span></span><span></span></div>' +
+        '<div class="sethead"><span>组</span><span>重量kg</span><span>次数</span><span>RPE</span><span></span><span></span><span></span></div>' +
         '<div class="sets" id="sets-' + i + '">' + setsHTML(en, i) + '</div>' +
 
         '<div class="row g6 mt12">' +
@@ -2478,51 +2581,118 @@ VIEWS.workout = {
 
         (open ? '<div class="mt16" style="padding-top:12px;border-top:1px solid var(--line)">' +
           '<div class="tiny">' + esc(ex.tips) + '</div>' +
+          // 动作备注：老版本 buildEntry 里就写了 note 字段，但一直没有地方能填
+          '<input class="inp mt12" data-en="note" data-i="' + i + '" maxlength="60" ' +
+            'placeholder="这个动作的备注，比如 左肩有点紧" value="' + esc(en.note || '') + '">' +
           '<div class="row g6 mt12">' +
             '<button class="btn ghost xs" data-act="detail" data-id="' + esc(ex.id) + '">历史曲线</button>' +
             '<button class="btn ghost xs" data-act="moveUp" data-i="' + i + '">上移</button>' +
             '<button class="btn dgr xs" data-act="rmEx" data-i="' + i + '">移除动作</button>' +
-          '</div></div>' : '') +
+          '</div>' +
+          (i < s.entries.length - 1
+            ? '<button class="btn ghost xs mt8" data-act="ssTog" data-i="' + i + '">' +
+              (en.ssNext ? '取消与下一个动作的超级组' : '与下一个动作组成超级组') + '</button>'
+            : '') +
+          '</div>' : '') +
       '</div>';
     }).join('');
 
     p._sets = totalSets; p._ton = Math.round(totalTon);
 
-    return '<div class="card" style="padding:11px 14px"><div class="between">' +
-        '<div><div class="tiny">已练</div><div class="h2 mono" id="wClock">00:00</div></div>' +
-        '<div class="row g14">' +
-          '<div class="tc"><div class="h2 mono" id="woSets">' + totalSets + '</div><div class="tiny">组</div></div>' +
-          '<div class="tc"><div class="h2 mono accent" id="woTon">' + Math.round(totalTon) + '</div><div class="tiny">吨位kg</div></div>' +
-        '</div></div></div>' +
+    const head = isEdit
+      ? '<div class="card" style="padding:11px 14px"><div class="between">' +
+          '<div><div class="tiny">训练日期</div>' +
+            '<input class="inp mt4" type="date" id="edDate" value="' + esc(s.date) + '" ' +
+              'style="height:36px;width:auto;min-width:150px;font-size:14px"></div>' +
+          '<div class="row g14">' +
+            '<div class="tc"><div class="h2 mono" id="woSets">' + totalSets + '</div><div class="tiny">组</div></div>' +
+            '<div class="tc"><div class="h2 mono accent" id="woTon">' + Math.round(totalTon) + '</div><div class="tiny">吨位kg</div></div>' +
+          '</div></div>' +
+          '<div class="tiny mt8">只有打了勾的组会被保存。改完点底部「保存修改」，取消则不动原记录。</div></div>'
+      : '<div class="card" style="padding:11px 14px"><div class="between">' +
+          '<div><div class="tiny">已练</div><div class="h2 mono" id="wClock">00:00</div></div>' +
+          '<div class="row g14">' +
+            '<div class="tc"><div class="h2 mono" id="woSets">' + totalSets + '</div><div class="tiny">组</div></div>' +
+            '<div class="tc"><div class="h2 mono accent" id="woTon">' + Math.round(totalTon) + '</div><div class="tiny">吨位kg</div></div>' +
+          '</div></div></div>';
+
+    return head +
       cards +
       (s.entries.length ? '' : '<div class="empty"><span class="ic">➕</span><div>这次训练还没有动作</div><div class="tiny mt8">点下面的「添加动作」开始</div></div>') +
       '<button class="btn ghost mt12" data-act="addEx">＋ 添加动作</button>' +
-      '<button class="btn dgr mt12" data-act="cancelWo">放弃这次训练</button>';
+      (isEdit ? '' : '<button class="btn dgr mt12" data-act="cancelWo">放弃这次训练</button>');
   },
   fab(p) {
+    if (p.isEdit) {
+      return '<button class="btn ghost" data-act="edCancel" style="flex:1">取消</button>' +
+        '<button class="btn pri" data-act="edSave" style="flex:1">保存修改 · <span id="fabSets">' + (p._sets || 0) + '</span> 组</button>';
+    }
     return '<button class="btn pri" data-act="finish" style="flex:1">完成训练 · <span id="fabSets">' + (p._sets || 0) + '</span> 组</button>';
   },
   after(p) {
-    startClock(p.s);
+    if (!p.isEdit) startClock(p.s);        // 编辑态不跑计时器
   }
 };
+
+/**
+ * 训练页的数据落盘。
+ * 进行中的训练每改一下就写回 fp_active（被 iOS 回收也不丢）；
+ * 编辑已保存的训练时只改内存里的副本，等用户点「保存修改」再一次性写 fp_sessions。
+ */
+function touch(p) {
+  if (!p) return;
+  if (p.isEdit) p._dirty = true;
+  else DB.setActive(p.s);
+}
 
 /* ---------- 训练页精准 DOM 更新 ----------
    全量重绘会重置滚动、抹掉输入焦点（iOS 上表现为键盘被收起）。
    一次训练要打二三十个勾，所以这些高频操作全部只改受影响的那几个节点，不调 render()。
    任何一个预期节点找不到时，一律回退到 render() 兜底，保证功能不会失效。      */
 
-function summaryText(ex, doneCount, ton) {
-  const u = EX.unitName(ex);
-  return '目标 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' ' + u + ' · 已完成 ' + doneCount + ' 组' +
-    (ex.unit === 'sec' ? '' : ' · ' + ton + ' kg');
+/**
+ * 超级组分组信息。
+ * 数据上只加一个可选字段：entry.ssNext === true 表示「这个动作和下一个连着做」。
+ * 连续的 ssNext 构成一组，返回每个动作在组里的序号；不在任何组里的返回 null。
+ * 老数据没有这个字段，全部返回 null，渲染和以前完全一样。
+ */
+function supersetInfo(entries) {
+  const out = [];
+  let n = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const prev = i > 0 && !!entries[i - 1].ssNext;
+    n = prev ? n + 1 : 0;
+    out[i] = (prev || !!entries[i].ssNext) ? { n: n + 1, last: !entries[i].ssNext } : null;
+  }
+  return out;
 }
 
-function setRowHTML(st, i, j, ex) {
-  const ph = EX.loadPlaceholder(ex);
-  return '<div class="setrow' + (st.done ? ' done' : '') + (st.warmup ? ' warm' : '') + '" data-row="' + i + '-' + j + '">' +
-    '<span class="setno" data-act="toggleWarm" data-i="' + i + '" data-j="' + j + '">' + (st.warmup ? '热' : (j + 1)) + '</span>' +
-    '<input class="setin" inputmode="decimal" value="' + esc(st.weight) + '" placeholder="' + esc(ph) + '" data-in="w" data-i="' + i + '" data-j="' + j + '">' +
+/** 保存前把最后一个动作上悬空的 ssNext 去掉（它后面已经没有动作了） */
+function trimSuperset(entries) {
+  if (entries.length) delete entries[entries.length - 1].ssNext;
+}
+
+function summaryText(ex, doneCount, ton) {
+  return '目标 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' 次 · 已完成 ' + doneCount + ' 组 · ' + ton + ' kg';
+}
+
+/* 组的标记：warmup 保持原来的布尔字段（老数据直接可读），
+   递减组 / 力竭组放在可选的 type 字段里，没有这个字段就是普通组。 */
+function setNoText(st, j) {
+  if (st.warmup) return '热';
+  if (st.type === 'drop') return '降';
+  if (st.type === 'failure') return '力';
+  return j + 1;
+}
+function setRowCls(st) {
+  return (st.done ? ' done' : '') + (st.warmup ? ' warm' : '') +
+    (st.type === 'drop' ? ' drop' : '') + (st.type === 'failure' ? ' fail' : '');
+}
+
+function setRowHTML(st, i, j) {
+  return '<div class="setrow' + setRowCls(st) + '" data-row="' + i + '-' + j + '">' +
+    '<span class="setno" data-act="setType" data-i="' + i + '" data-j="' + j + '">' + setNoText(st, j) + '</span>' +
+    '<input class="setin" inputmode="decimal" value="' + esc(st.weight) + '" placeholder="—" data-in="w" data-i="' + i + '" data-j="' + j + '">' +
     '<input class="setin" inputmode="numeric" value="' + esc(st.reps) + '" placeholder="—" data-in="r" data-i="' + i + '" data-j="' + j + '">' +
     '<select class="rpe" data-in="rpe" data-i="' + i + '" data-j="' + j + '">' +
       RPE_OPTS.map(v => '<option value="' + v + '"' + (st.rpe === v ? ' selected' : '') + '>' + (v ? v : '—') + '</option>').join('') +
@@ -2533,22 +2703,7 @@ function setRowHTML(st, i, j, ex) {
   '</div>';
 }
 
-function setsHTML(en, i) {
-  const ex = exOf(en.exerciseId);
-  return en.sets.map((st, j) => setRowHTML(st, i, j, ex)).join('');
-}
-
-/** PB 那行小字：自重动作要分清「额外负重」和「有效负荷」 */
-function pbText(pb, ex) {
-  if (!pb || !pb.maxUnit) return '';
-  const u = EX.unitName(ex);
-  if (ex && ex.unit === 'sec') return 'PB ' + pb.maxUnit + u;
-  if (ex && ex.bodyweight) {
-    return 'PB ' + (pb.maxExtra ? '负重 ' + pb.maxExtra + 'kg' : '纯自重') +
-      ' × ' + pb.maxUnit + u + ' · 有效负荷 ' + pb.maxWeight + 'kg · 估算1RM ' + pb.maxE1RM + 'kg';
-  }
-  return pb.maxWeight ? 'PB ' + pb.maxWeight + 'kg · 估算1RM ' + pb.maxE1RM + 'kg' : '';
-}
+function setsHTML(en, i) { return en.sets.map((st, j) => setRowHTML(st, i, j)).join(''); }
 
 /**
  * 按指定口径统计组数与吨位。
@@ -2558,15 +2713,11 @@ function pbText(pb, ex) {
  */
 function woTotalsIf(s, includeUnticked) {
   let sets = 0, ton = 0;
-  const bw = BW();
-  (s.entries || []).forEach(en => {
-    const ex = exOf(en.exerciseId);
-    (en.sets || []).forEach(x => {
-      if (x.warmup || !(x.reps > 0)) return;
-      if (!x.done && !includeUnticked) return;
-      sets++; ton += P.setVolume(x, ex, bw);
-    });
-  });
+  (s.entries || []).forEach(en => (en.sets || []).forEach(x => {
+    if (x.warmup || !(x.reps > 0)) return;
+    if (!x.done && !includeUnticked) return;
+    sets++; ton += (parseFloat(x.weight) || 0) * (parseInt(x.reps, 10) || 0);
+  }));
   return { sets: sets, ton: Math.round(ton) };
 }
 
@@ -2582,11 +2733,9 @@ function woUnticked(s) {
 /** 重算总量并写回 p，返回每个动作的 {n, ton} */
 function woRecalc(p) {
   let sets = 0, ton = 0;
-  const bw = BW();
   const per = (p.s.entries || []).map(en => {
-    const ex = exOf(en.exerciseId);
     const ws = P.workingSets(en.sets);
-    const t = ws.reduce((a, x) => a + P.setVolume(x, ex, bw), 0);
+    const t = ws.reduce((a, x) => a + P.setVolume(x), 0);
     sets += ws.length; ton += t;
     return { n: ws.length, ton: Math.round(t) };
   });
@@ -2614,7 +2763,7 @@ function woRenumber(i, arr) {
     row.dataset.row = i + '-' + j;
     $$('[data-j]', row).forEach(el => { el.dataset.j = j; });
     const no = row.querySelector('.setno');
-    if (no) no.textContent = arr[j].warmup ? '热' : (j + 1);
+    if (no) no.textContent = setNoText(arr[j], j);
   });
 }
 
@@ -2637,33 +2786,102 @@ function startClock(s) {
   tick(); S.clock = setInterval(tick, 1000);
 }
 
+/* ---------- 休息计时 ----------
+   计时以「结束时刻」为准，不靠 setInterval 累加。
+   iOS 会在锁屏 / 切走 / PWA 挂起时节流甚至冻结定时器，
+   原来的 S.restLeft-- 回来就走慢了；现在每次 tick 都拿 Date.now() 重算，
+   定时器只负责刷新界面，慢几拍也不会算错。 */
+function restLeftSec() {
+  if (!S.restEndAt) return 0;
+  return Math.max(0, Math.ceil((S.restEndAt - Date.now()) / 1000));
+}
+function fmtMMSS(sec) { return util.pad(Math.floor(sec / 60)) + ':' + util.pad(sec % 60); }
+
+function paintRest() {
+  const bar = $('#restBar'); if (!bar) return;
+  const left = restLeftSec();
+  bar.innerHTML = '<div class="between"><span class="h3 mono">休息 ' + fmtMMSS(left) + '</span>' +
+    '<span class="row g6"><button class="btn ghost xs" data-act="rest+">+30s</button>' +
+    '<button class="btn ghost xs" data-act="rest0">跳过</button></span></div>' +
+    '<div class="bar mt8"><i style="width:' + (S.restTotal ? left * 100 / S.restTotal : 0) + '%"></i></div>';
+}
+
 function startRest(sec) {
   stopRest();
-  S.restLeft = sec; S.restTotal = sec;
+  S.restEndAt = Date.now() + sec * 1000;
+  S.restTotal = sec;
   const bar = document.createElement('div');
   bar.className = 'restbar'; bar.id = 'restBar';
   document.body.appendChild(bar);
   document.body.classList.add('resting');
-  const paint = () => {
-    bar.innerHTML = '<div class="between"><span class="h3 mono">休息 ' + S.restLeft + 's</span>' +
-      '<span class="row g6"><button class="btn ghost xs" data-act="rest+">+30s</button>' +
-      '<button class="btn ghost xs" data-act="rest0">跳过</button></span></div>' +
-      '<div class="bar mt8"><i style="width:' + (S.restLeft * 100 / S.restTotal) + '%"></i></div>';
-  };
-  paint();
+  paintRest();
+  // 500ms 一跳：显示的秒数不会因为对不齐而卡顿，代价可以忽略
   S.restTimer = setInterval(() => {
-    S.restLeft--;
-    if (S.restLeft <= 0) { stopRest(); toast('休息结束，开始下一组'); vibrate(60); }
-    else paint();
-  }, 1000);
+    if (!S.restTimer) return;
+    if (restLeftSec() <= 0) endRest(); else paintRest();
+  }, 500);
 }
+
+/** 休息结束：收条 + 文字 + 提示音（+ 振动，iOS 上是空操作，只对安卓有用） */
+function endRest() {
+  stopRest();
+  toast('休息结束，开始下一组');
+  beep();
+  vibrate(60);
+}
+
 function stopRest() {
   if (S.restTimer) { clearInterval(S.restTimer); S.restTimer = null; }
   const b = $('#restBar'); if (b) b.remove();
   document.body.classList.remove('resting');
-  S.restLeft = 0;
+  S.restEndAt = 0;
 }
 function vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+
+/* 回到前台立刻重算一次：锁屏期间定时器可能完全没跑 */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !S.restTimer) return;
+  if (restLeftSec() <= 0) endRest(); else paintRest();
+});
+
+/* ---------- 提示音（Web Audio 合成，不引入音频文件） ----------
+   iOS 要求 AudioContext 必须在用户手势里创建/恢复，否则一直是 suspended、
+   到时候一声都出不来。所以用户第一次点 ✓ 的时候就调 unlockAudio()。 */
+let audioCtx = null;
+function unlockAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  } catch (e) { audioCtx = null; }
+}
+
+/** 双音提示：880Hz + 1174Hz，各 120ms */
+function beep() {
+  if (DB.getProfile().restSound === false) return;
+  unlockAudio();
+  if (!audioCtx) return;
+  const play = () => {
+    try {
+      const t0 = audioCtx.currentTime;
+      [[880, 0], [1174, 0.13]].forEach(pair => {
+        const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+        osc.type = 'sine'; osc.frequency.value = pair[0];
+        const s = t0 + pair[1], e = s + 0.12;
+        // 直接开关会有咔哒声，两端各留一点斜坡
+        g.gain.setValueAtTime(0.0001, s);
+        g.gain.exponentialRampToValueAtTime(0.35, s + 0.008);
+        g.gain.setValueAtTime(0.35, e - 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, e);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(s); osc.stop(e + 0.02);
+      });
+    } catch (e) {}
+  };
+  if (audioCtx.state === 'suspended') audioCtx.resume().then(play).catch(() => {});
+  else play();
+}
 
 /* ============================================================
    视图：动作选择
@@ -2681,8 +2899,8 @@ VIEWS.picker = {
     // 智能推荐
     let recHTML = '';
     if (!p.kw) {
-      const ws = util.dateKey(util.addDays(new Date(), -6));   // 与「数据」页一致：滚动 7 天
-      const vol = ADV.volumeAudit(DB.getSessions().filter(s => s.date >= ws), BW());
+      const ws = util.dateKey(util.weekStart(new Date()));
+      const vol = ADV.volumeAudit(DB.getSessions().filter(s => s.date >= ws));
       const gaps = vol.filter(r => r.mev > 0 && (r.status === 'none' || r.status === 'low'))
                       .sort((a, b) => (a.sets / a.mev) - (b.sets / b.mev)).slice(0, 4);
       const picked = [], seen = {};
@@ -2748,17 +2966,14 @@ VIEWS.detail = {
   render(p) {
     const ex = EX.getExercise(p.id);
     if (!ex) return '<div class="empty">动作不存在</div>';
-    const bw = BW();
     const hist = DB.historyOf(p.id, 20);
-    const pb = P.personalBest(hist, ex, bw);
-    const sug = P.suggestNext(ex, hist, { bodyWeight: bw });
-    const U = EX.unitName(ex);
-    const timed = ex.unit === 'sec';
+    const pb = P.personalBest(hist);
+    const sug = P.suggestNext(ex, hist);
     const series = hist.slice().reverse().map(h => ({
       date: h.date.slice(5).replace('-', '/'),
-      e1rm: Math.round(P.bestScore(h.sets, ex, bw) * 10) / 10,
-      volume: Math.round(h.sets.reduce((a, s) => a + P.setVolume(s, ex, bw), 0)),
-      setsText: h.sets.map(s => setText(s, ex)).join('  ')
+      e1rm: Math.round(P.bestE1RM(h.sets) * 10) / 10,
+      volume: Math.round(h.sets.reduce((a, s) => a + P.setVolume(s), 0)),
+      setsText: h.sets.map(s => s.weight + '×' + s.reps).join('  ')
     }));
     const vals = series.map(s => s.e1rm).filter(v => v > 0);
     const lo = vals.length ? Math.min.apply(null, vals) : 0;
@@ -2770,19 +2985,14 @@ VIEWS.detail = {
       '<div class="h1">' + esc(ex.name) + '</div>' +
       '<div class="row g6 mt8 wrap"><span class="tag">' + esc((EX.EQUIPS.find(q => q.key === ex.equip) || {}).name) + '</span>' +
       '<span class="tag' + (ex.type === 'compound' ? ' a' : '') + '">' + (ex.type === 'compound' ? '复合动作' : '孤立动作') + '</span>' +
-      '<span class="tag">建议 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' ' + U + '</span></div></div>' +
+      '<span class="tag">建议 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' 次</span></div></div>' +
       '<span class="fav" style="font-size:24px" data-act="dtFav" data-id="' + esc(p.id) + '">' + (isFav ? '★' : '☆') + '</span></div>';
 
     out += '<div class="card">' +
       '<div class="li"><span class="muted">主要肌群</span><span>' + esc(ex.primary.map(m => EX.MUSCLES[m].name).join('、')) + '</span></div>' +
       (ex.secondary.length ? '<div class="li"><span class="muted">协同肌群</span><span>' + esc(ex.secondary.map(m => EX.MUSCLES[m].name).join('、')) + '</span></div>' : '') +
-      (ex.inc > 0
-        ? '<div class="li"><span class="muted">' + (ex.bodyweight ? '建议加负重步进' : '建议加重步进') + '</span><span class="mono">' + ex.inc + ' kg</span></div>'
-        : '<div class="li"><span class="muted">渐进方式</span><span>加' + U + '数 / 换更难的变式</span></div>') +
-      (ex.bodyweight ? '<div class="li"><span class="muted">自重折算</span><span class="mono">体重 × ' + ex.bwFactor +
-        ' = ' + Math.round(bw * ex.bwFactor * 10) / 10 + ' kg</span></div>' : '') +
-      '<div class="tips mt12">' + esc(ex.tips) + '</div>' +
-      (ex.progressTip ? '<div class="tips mt8">' + esc(ex.progressTip) + '</div>' : '') + '</div>';
+      '<div class="li"><span class="muted">建议加重步进</span><span class="mono">' + ex.inc + ' kg</span></div>' +
+      '<div class="tips mt12">' + esc(ex.tips) + '</div></div>';
 
     let plate = '';
     if (['barbell', 'smith'].indexOf(ex.equip) >= 0 && sug.weight) {
@@ -2791,37 +3001,22 @@ VIEWS.detail = {
     }
     out += '<div class="card ' + (sug.action === 'deload' ? 'sugw' : 'hl') + '">' +
       '<span class="tag ' + (sug.action === 'deload' ? 'w' : 'a') + '">下次建议 · ' + esc(sug.title) + '</span>' +
-      '<div class="h1 mono mt8">' +
-        (ex.bodyweight ? (sug.weight ? '负重 ' + sug.weight + 'kg' : '纯自重') : (sug.weight ? sug.weight + ' kg' : '')) +
-        (sug.weight || ex.bodyweight ? ' × ' : '') + sug.reps + U + ' × ' + sug.sets + ' 组</div>' +
+      (sug.weight ? '<div class="h1 mono mt8">' + sug.weight + ' kg × ' + sug.reps + ' × ' + sug.sets + ' 组</div>' : '') +
       '<div class="sub mt8">' + esc(sug.reason) + '</div>' +
       (plate ? '<div class="tiny mt8">' + plate + '</div>' : '') + '</div>';
 
-    if (pb.maxUnit) out += '<div class="card"><div class="statrow">' +
-      (timed
-        ? '<div class="stat"><b class="accent">' + pb.maxUnit + '</b><div class="tiny mt4">最长一组 秒</div></div>' +
-          '<div class="stat"><b>' + (pb.maxExtra || 0) + '</b><div class="tiny mt4">最大负重 kg</div></div>' +
-          '<div class="stat"><b>' + Math.round(bw * (ex.bwFactor || 0) * 10) / 10 + '</b><div class="tiny mt4">自重折算 kg</div></div>'
-        : ex.bodyweight
-          ? '<div class="stat"><b class="accent">' + (pb.maxExtra || 0) + '</b><div class="tiny mt4">最大负重 kg</div></div>' +
-            '<div class="stat"><b>' + pb.maxWeight + '</b><div class="tiny mt4">有效负荷 kg</div></div>' +
-            '<div class="stat"><b>' + pb.maxE1RM + '</b><div class="tiny mt4">估算 1RM kg</div></div>'
-          : '<div class="stat"><b class="accent">' + pb.maxWeight + '</b><div class="tiny mt4">最大重量 kg</div></div>' +
-            '<div class="stat"><b>' + pb.maxE1RM + '</b><div class="tiny mt4">估算 1RM kg</div></div>' +
-            '<div class="stat"><b>' + pb.maxVolume + '</b><div class="tiny mt4">单次最高吨位</div></div>') +
+    if (pb.maxWeight) out += '<div class="card"><div class="statrow">' +
+      '<div class="stat"><b class="accent">' + pb.maxWeight + '</b><div class="tiny mt4">最大重量 kg</div></div>' +
+      '<div class="stat"><b>' + pb.maxE1RM + '</b><div class="tiny mt4">估算 1RM kg</div></div>' +
+      '<div class="stat"><b>' + pb.maxVolume + '</b><div class="tiny mt4">单次最高吨位</div></div>' +
       '</div><div class="tiny mt12">纪录日期 ' + esc(pb.pbDate) + '</div></div>';
 
     const chart = series.slice(-10);
-    if (chart.length > 1) out += '<div class="sec">' + (timed ? '最长时长走势' : '估算 1RM 走势') + '</div><div class="card"><div class="chart">' +
+    if (chart.length > 1) out += '<div class="sec">估算 1RM 走势</div><div class="card"><div class="chart">' +
       chart.map(s => '<div class="c"><span class="v">' + s.e1rm + '</span>' +
         '<div class="s" style="height:' + (s.e1rm > 0 ? Math.round((s.e1rm - lo) / span * 65) + 25 : 3) + '%"></div>' +
         '<span class="l">' + s.date + '</span></div>').join('') +
-      '</div><div class="tiny mt12">' + (timed
-        ? '按每次训练里最长的一组计。'
-        : (ex.bodyweight
-            ? '自重动作按「体重 × ' + ex.bwFactor + ' + 额外负重」折算有效负荷后再估算 1RM，所以纯自重也能看出进步。'
-            : '估算 1RM 由重量、次数和 RPE 换算而来，比单看重量更能反映真实进步 —— 60kg×10 比 70kg×5 其实更强。')) +
-      '</div></div>';
+      '</div><div class="tiny mt12">估算 1RM 由重量、次数和 RPE 换算而来，比单看重量更能反映真实进步 —— 60kg×10 比 70kg×5 其实更强。</div></div>';
 
     if (series.length) {
       out += '<div class="sec">训练记录</div><div class="card">' + series.slice().reverse().map(s =>
@@ -2916,17 +3111,13 @@ VIEWS.stats = {
     const week = all.filter(s => s.date >= wsK);
     const prev = all.filter(s => s.date >= util.dateKey(util.addDays(ws, -7)) && s.date < wsK);
 
-    const bw = BW();
-    // 容量诊断走滚动 7 天；本周计划完成度和 8 周吨位趋势仍按自然周
-    const rollFrom = util.dateKey(util.addDays(now, -6));
-    const rolling = all.filter(s => s.date >= rollFrom && s.date <= util.dateKey(now));
     const R = ADV.analyze({
-      weekSessions: week, prevWeekSessions: prev, allSessions: all, rollingSessions: rolling,
-      schedule: DB.getSchedule(), profile: DB.getProfile(), bodyLog: DB.getBodyLog(), now: now
+      weekSessions: week, prevWeekSessions: prev, allSessions: all,
+      schedule: DB.getSchedule(), profile: DB.getProfile(), bodyLog: DB.getBodyLog()
     });
 
     let totalTon = 0, totalSets = 0;
-    all.forEach(s => { totalTon += sessionTon(s, bw); (s.entries || []).forEach(e => { totalSets += P.workingSets(e.sets).length; }); });
+    all.forEach(s => (s.entries || []).forEach(e => { totalTon += P.sessionVolume(e); totalSets += P.workingSets(e.sets).length; }));
     const scoreText = R.score >= 90 ? '很稳' : R.score >= 75 ? '不错' : R.score >= 55 ? '有可优化的地方' : '需要调整';
 
     let out = '<div class="card score"><div class="between">' +
@@ -2936,8 +3127,7 @@ VIEWS.stats = {
       '<div class="tr"><div class="tiny">累计 ' + all.length + ' 练 · ' + totalSets + ' 组</div>' +
       '<div class="mono accent mt4">' + Math.round(totalTon) + ' kg</div>' +
       (R.avgRpe ? '<div class="tiny mt4">平均 RPE ' + R.avgRpe + '</div>' : '') + '</div></div>' +
-      '<div class="bar mt16"><i style="width:' + R.score + '%"></i></div>' +
-      '<div class="tiny mt12">自重动作（引体、双杠、俯卧撑等）现在按「体重 × 动作系数 + 额外负重」折算计入吨位，历史数据已按同一口径重新统计，所以总吨位会比以前大。</div></div>';
+      '<div class="bar mt16"><i style="width:' + R.score + '%"></i></div></div>';
 
     out += '<div class="tabs">' +
       [['advice', '优化建议'], ['volume', '肌群容量'], ['trend', '趋势 · PR']].map(x =>
@@ -2951,17 +3141,13 @@ VIEWS.stats = {
         '<div class="h3">' + esc(t.title) + '</div><div class="sub mt8">' + esc(t.text) + '</div></div>').join('');
       if (R.stalls.length) out += '<div class="sec">停滞中的动作</div><div class="card">' + R.stalls.map(s =>
         '<div class="li tap" data-act="detail" data-id="' + esc(s.id) + '"><div class="grow">' +
-        '<div class="h3">' + esc(s.name) + '</div><div class="tiny mt4">已记录 ' + s.sessions + ' 次 · 跨 ' + s.spanDays + ' 天 · 当前 ' +
-          (s.unit === '秒' ? s.e1rm + ' 秒' : '估算1RM ' + s.e1rm + 'kg') + '</div></div>' +
+        '<div class="h3">' + esc(s.name) + '</div><div class="tiny mt4">已记录 ' + s.sessions + ' 次 · 当前估算1RM ' + s.e1rm + 'kg</div></div>' +
         '<span class="mono danger">' + s.trendPct + '%</span></div>').join('') + '</div>';
     }
 
     if (p.tab === 'volume') {
       const shown = p.vf === 'all' ? R.volume : R.volume.filter(v => v.part === p.vf);
-      out += '<div class="tiny mb12" style="padding:0 4px">' +
-        '最近 7 天各肌群的有效组数（滚动窗口，不是「本周至今」—— 否则周一打开必然全是红的）。' +
-        '灰色区间是能产生增长的窗口（最小有效量 → 最大可恢复量），次要肌群按半组计。' +
-        (R.allowCritical ? '' : '周内窗口里混着上周的训练，容量结论只作参考，不会标红。') + '</div>' +
+      out += '<div class="tiny mb12" style="padding:0 4px">本周各肌群的有效组数。灰色区间是能产生增长的窗口（最小有效量 → 最大可恢复量），次要肌群按半组计。</div>' +
         '<div class="chiprow">' + [['all', '全部']].concat(EX.PARTS.map(x => [x.key, x.name])).map(x =>
           '<span class="chip s' + (p.vf === x[0] ? ' on' : '') + '" data-act="stVf" data-k="' + x[0] + '">' + x[1] + '</span>').join('') + '</div>' +
         '<div class="card">' + shown.map(v =>
@@ -2983,7 +3169,7 @@ VIEWS.stats = {
       for (let i = 7; i >= 0; i--) {
         const a = util.dateKey(util.addDays(ws, -7 * i)), b = util.dateKey(util.addDays(ws, -7 * i + 6));
         const ss = all.filter(s => s.date >= a && s.date <= b);
-        let ton = 0; ss.forEach(s => { ton += sessionTon(s, bw); });
+        let ton = 0; ss.forEach(s => (s.entries || []).forEach(e => { ton += P.sessionVolume(e); }));
         trend.push({ label: i === 0 ? '本周' : a.slice(5).replace('-', '/'), ton: Math.round(ton) });
       }
       const mx = Math.max(1, Math.max.apply(null, trend.map(t => t.ton)));
@@ -2991,32 +3177,21 @@ VIEWS.stats = {
         trend.map(t => '<div class="c"><span class="v">' + t.ton + '</span>' +
           '<div class="s" style="height:' + Math.max(t.ton > 0 ? 8 : 2, Math.round(t.ton / mx * 100)) + '%"></div>' +
           '<span class="l">' + t.label + '</span></div>').join('') +
-        '</div><div class="tiny mt12">吨位 = Σ(有效负荷×次数)，自重动作按体重折算计入；平板支撑这类按秒记录的动作不计吨位，只计组数。' +
-        '周与周之间涨 5-10% 是可持续的节奏；连续两周下滑，多半是恢复没跟上。</div></div>';
+        '</div><div class="tiny mt12">吨位 = Σ(重量×次数)。周与周之间涨 5-10% 是可持续的节奏；连续两周下滑，多半是恢复没跟上。</div></div>';
 
       const byEx = {};
       all.forEach(s => (s.entries || []).forEach(e => {
         (byEx[e.exerciseId] = byEx[e.exerciseId] || []).push({ date: s.date, sets: P.workingSets(e.sets) });
       }));
       const pr = Object.keys(byEx).map(id => {
-        const ex = EX.getExercise(id);
-        const pb = P.personalBest(byEx[id], ex, bw);
-        return {
-          id: id, name: ex ? ex.name : id, d: pb.pbDate, n: byEx[id].length,
-          e: pb.maxE1RM, score: pb.maxE1RM || pb.maxUnit,
-          main: (ex && ex.unit === 'sec') ? pb.maxUnit + ' 秒'
-              : (ex && ex.bodyweight) ? (pb.maxExtra ? '负重 ' + pb.maxExtra + ' kg' : '纯自重 ' + pb.maxUnit + ' 次')
-              : pb.maxWeight + ' kg',
-          sub: (ex && ex.unit === 'sec') ? '最长一组'
-             : (ex && ex.bodyweight) ? '有效负荷 ' + pb.maxWeight + 'kg · 1RM ' + pb.maxE1RM
-             : '估算1RM ' + pb.maxE1RM
-        };
-      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
+        const pb = P.personalBest(byEx[id]); const ex = EX.getExercise(id);
+        return { id: id, name: ex ? ex.name : id, w: pb.maxWeight, e: pb.maxE1RM, d: pb.pbDate, n: byEx[id].length };
+      }).filter(x => x.w > 0).sort((a, b) => b.e - a.e).slice(0, 8);
 
       out += '<div class="sec">个人纪录</div><div class="card">' + (pr.length ? pr.map(x =>
         '<div class="li tap" data-act="detail" data-id="' + esc(x.id) + '"><div class="grow">' +
         '<div class="h3">' + esc(x.name) + '</div><div class="tiny mt4">' + esc(x.d) + ' · 共练 ' + x.n + ' 次</div></div>' +
-        '<div class="tr"><div class="mono accent">' + esc(x.main) + '</div><div class="tiny mt4">' + esc(x.sub) + '</div></div></div>').join('')
+        '<div class="tr"><div class="mono accent">' + x.w + ' kg</div><div class="tiny mt4">估算1RM ' + x.e + '</div></div></div>').join('')
         : '<div class="empty"><div>还没有纪录</div><div class="tiny mt8">记满几次训练后这里会出现你的 PR</div></div>') + '</div>';
     }
     return out;
@@ -3026,15 +3201,28 @@ VIEWS.stats = {
 /* ============================================================
    视图：饮食
    ============================================================ */
+/** 选中日期相对今天的说法 */
+function dayLabel(k) {
+  const n = util.daysBetween(k, util.dateKey());
+  return n === 0 ? '今天' : n === 1 ? '昨天' : n === 2 ? '前天' : n + ' 天前';
+}
+
 VIEWS.nutrition = {
   title: () => '饮食',
   render(p) {
     p.tab = p.tab || 'today';
-    const dateK = util.dateKey(), now = new Date();
+    const today = util.dateKey();
+    // 选中的日期存在 tab 局部状态里，增删改查全部认它；不允许超过今天
+    if (!p.date || p.date > today) p.date = today;
+    const dateK = p.date;
+    const dt = util.parseKey(dateK);
+    const isToday = dateK === today;
+
     const prof = DB.getProfile();
     const target = N.dailyTargets(prof);
+    // 训练日 / 休息日按「选中的那天」判断：那天有没有练过，或者周计划里排没排
     const trained = DB.getSessions().some(s => s.date === dateK);
-    const planned = !!(DB.getSchedule().days || {})[util.isoDay(now)];
+    const planned = !!(DB.getSchedule().days || {})[util.isoDay(dt)];
     if (p.isTrain === undefined) p.isTrain = trained || planned;
     const tt = p.isTrain ? target.trainingDay : target.restDay;
 
@@ -3044,9 +3232,18 @@ VIEWS.nutrition = {
     const tips = N.fillGapAdvice({ kcal: tt.kcal, protein: tt.protein, carb: tt.carb, fat: tt.fat }, act);
     const leftK = Math.round(tt.kcal - act.kcal);
 
-    let out = '<div class="between mt4 mb12"><div>' +
-      '<div class="h1">饮食</div><div class="sub mt4">' + (now.getMonth() + 1) + '月' + now.getDate() + '日</div></div>' +
+    let out = '<div class="between mt4 mb12">' +
+      '<div class="h1">饮食</div>' +
       '<span class="chip' + (p.isTrain ? ' on' : '') + '" data-act="nuDay">' + (p.isTrain ? '训练日' : '休息日') + '</span></div>';
+
+    out += '<div class="card" style="padding:8px 10px"><div class="between">' +
+      '<button class="navb" data-act="nuPrev">‹</button>' +
+      '<button class="grow tc" data-act="nuPickDate">' +
+        '<div class="h3">' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日 · ' + util.DAY_NAMES[util.isoDay(dt)] + '</div>' +
+        '<div class="tiny mt4">' + dayLabel(dateK) + (trained ? ' · 这天练过' : '') + '</div>' +
+      '</button>' +
+      '<button class="navb" data-act="nuNext"' + (isToday ? ' disabled' : '') + '>›</button>' +
+      '</div></div>';
 
     out += '<div class="card"><div class="between mb12">' +
       '<div><span class="kcal">' + act.kcal + '</span><span class="sub"> / ' + tt.kcal + ' kcal</span></div>' +
@@ -3062,7 +3259,7 @@ VIEWS.nutrition = {
     out += tips.map(t => '<div class="card tip ' + t.level + '" style="padding:12px 14px">' +
       '<span class="sub">' + esc(t.text) + '</span></div>').join('');
 
-    out += '<div class="tabs">' + [['today', '今日记录'], ['plan', '餐次分配'], ['calc', '计算依据']].map(x =>
+    out += '<div class="tabs">' + [['today', isToday ? '今日记录' : '当天记录'], ['plan', '餐次分配'], ['calc', '计算依据']].map(x =>
       '<button data-act="nuTab" data-k="' + x[0] + '" class="' + (p.tab === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>';
 
     if (p.tab === 'today') {
@@ -3071,8 +3268,19 @@ VIEWS.nutrition = {
         '<div class="tiny mt4">' + it.grams + 'g · 蛋白' + it.p + ' 碳' + it.c + ' 脂' + it.f + '</div></div>' +
         '<span class="row g10"><span class="mono">' + it.kcal + '</span>' +
         '<span class="del" data-act="nuDel" data-i="' + i + '">×</span></span></div>').join('') +
-        '<button class="btn ghost xs mt12" data-act="nuClear">清空今天</button>')
-        : '<div class="empty"><span class="ic">🍚</span><div>今天还没记录</div><div class="tiny mt8">点下面的按钮添加食物</div></div>') + '</div>';
+        '<button class="btn ghost xs mt12" data-act="nuClear">清空' + (isToday ? '今天' : '这天') + '</button>')
+        : '<div class="empty"><span class="ic">🍚</span><div>' + (isToday ? '今天' : '这天') + '还没记录</div>' +
+          '<div class="tiny mt8">点下面的按钮添加食物</div></div>') + '</div>';
+
+      // 最近常吃：一天要记七八条，翻食物库找是最大的成本，这里一键复制上次的克数
+      const freq = DB.frequentFoods(30, 8);
+      if (freq.length) {
+        out += '<div class="sec"><span>最近常吃</span><span class="tiny">过去 30 天</span></div>' +
+          '<div class="card"><div class="chiprow" style="flex-wrap:wrap;overflow:visible">' +
+          freq.map((f, i) => '<span class="chip s" data-act="nuFav" data-i="' + i + '">' +
+            esc(f.name) + ' ' + f.item.grams + 'g <span class="tiny muted">×' + f.n + '</span></span>').join('') +
+          '</div><div class="tiny mt8">点一下按上次的克数加到' + (isToday ? '今天' : '这天') + '。</div></div>';
+      }
     }
 
     if (p.tab === 'plan') {
@@ -3105,29 +3313,71 @@ VIEWS.nutrition = {
   fab() { return '<button class="btn pri" data-act="nuAdd" style="flex:1">＋ 记录食物</button>'; }
 };
 
-/* 食物选择面板 */
-function foodSheet() {
-  const st = { cat: 'all', kw: '', picked: null, grams: '' };
+/** 饮食页当前选中的日期；handler 拿到的 p 就是 S.tabP.nutrition */
+function nuDate(p) {
+  const k = p && p.date;
+  return (k && k <= util.dateKey()) ? k : util.dateKey();
+}
+
+/** 内置食物库 + 用户自建，合并后给选择面板用 */
+function allFoods() { return N.FOODS.concat(DB.getCustomFoods()); }
+function findFood(id) {
+  return N.getFood(id) || DB.getCustomFoods().find(f => f.id === id) || null;
+}
+
+/* 食物选择面板。dateK 指定记到哪一天（不传就是今天） */
+function foodSheet(dateK) {
+  const theDay = (dateK && dateK <= util.dateKey()) ? dateK : util.dateKey();
+  const st = { cat: 'all', kw: '', picked: null, grams: '', mode: 'list' };
   const m = document.createElement('div');
   m.className = 'mask';
   document.body.appendChild(m);
 
+  const dayTxt = theDay === util.dateKey() ? '今天' : theDay.slice(5).replace('-', '月') + '日';
+
   function paint() {
+    if (st.mode === 'custom') {
+      // 自定义食物：一次填完再提交，中途不重绘，免得 iOS 键盘被顶掉
+      m.innerHTML = '<div class="sheet">' +
+        '<div class="between mb12"><div class="h2">自定义食物</div>' +
+        '<button data-a="close" style="font-size:24px;color:var(--text-3)">×</button></div>' +
+        '<div class="tiny">按每 100g 填。比如楼下那家的卤牛肉、你常喝的那款蛋白粉。</div>' +
+        '<input class="inp mt12" id="cfName" placeholder="名称，如 卤牛肉" maxlength="20">' +
+        '<div class="row g10 mt12">' +
+          '<input class="inp" id="cfK" inputmode="decimal" placeholder="热量 kcal">' +
+          '<input class="inp" id="cfP" inputmode="decimal" placeholder="蛋白 g">' +
+        '</div><div class="row g10 mt10">' +
+          '<input class="inp" id="cfC" inputmode="decimal" placeholder="碳水 g">' +
+          '<input class="inp" id="cfF" inputmode="decimal" placeholder="脂肪 g">' +
+        '</div>' +
+        '<div class="chiprow mt12">' + N.FOOD_CATS.map(c =>
+          '<span class="chip s' + (st.cfCat === c.key ? ' on' : '') + '" data-a="cfcat" data-k="' + c.key + '">' + c.name + '</span>').join('') + '</div>' +
+        '<div class="row g10 mt16"><button class="btn ghost" data-a="cfback">返回</button>' +
+        '<button class="btn pri" data-a="cfsave">保存</button></div></div>';
+      const nm = $('#cfName', m); if (nm) setTimeout(() => nm.focus(), 60);
+      return;
+    }
     if (!st.picked) {
-      const list = N.FOODS.filter(f => (st.cat === 'all' || f.cat === st.cat) &&
+      const custom = DB.getCustomFoods();
+      const list = allFoods().filter(f => (st.cat === 'all' || f.cat === st.cat) &&
         (!st.kw || f.name.toLowerCase().indexOf(st.kw.toLowerCase()) >= 0));
       m.innerHTML = '<div class="sheet">' +
-        '<div class="between mb12"><div class="h2">记录食物</div>' +
+        '<div class="between mb12"><div class="h2">记录食物 · ' + esc(dayTxt) + '</div>' +
         '<button data-a="close" style="font-size:24px;color:var(--text-3)">×</button></div>' +
         '<input class="inp" id="fkw" placeholder="搜索食物，如 鸡胸 / 米饭" value="' + esc(st.kw) + '">' +
         '<div class="chiprow mt12">' + [{ key: 'all', name: '全部' }].concat(N.FOOD_CATS).map(c =>
-          '<span class="chip s' + (st.cat === c.key ? ' on' : '') + '" data-a="cat" data-k="' + c.key + '">' + c.name + '</span>').join('') + '</div>' +
+          '<span class="chip s' + (st.cat === c.key ? ' on' : '') + '" data-a="cat" data-k="' + c.key + '">' + c.name + '</span>').join('') +
+          '<span class="chip s" data-a="cfnew">＋ 自定义</span></div>' +
         '<div class="scrolly">' + (list.length ? list.map(f =>
           '<div class="li tap" data-a="pick" data-id="' + esc(f.id) + '"><div class="grow">' +
           '<div class="row g6 wrap"><span class="h3">' + esc(f.name) + '</span>' +
+          (f.custom ? '<span class="tag i">自定义</span>' : '') +
           (f.tag ? '<span class="tag a">' + esc(f.tag) + '</span>' : '') + '</div>' +
           '<div class="tiny mt4">每100g · ' + f.kcal + 'kcal 蛋白' + f.p + ' 碳' + f.c + ' 脂' + f.f + '</div></div>' +
-          '<span class="pick">＋</span></div>').join('') : '<div class="empty"><div>没找到这个食物</div></div>') + '</div></div>';
+          (f.custom ? '<span class="del" data-a="cfdel" data-id="' + esc(f.id) + '">×</span>' : '<span class="pick">＋</span>') +
+          '</div>').join('') : '<div class="empty"><div>没找到这个食物</div>' +
+            '<div class="tiny mt8">食物库里没有的话，点上面的「＋ 自定义」自己加一个</div></div>') +
+        '</div>' + (custom.length ? '<div class="tiny mt8">自定义食物共 ' + custom.length + ' 个，点右边的 × 可以删掉。</div>' : '') + '</div>';
       const i = $('#fkw', m);
       if (i) i.oninput = e => { st.kw = e.target.value; paint(); const j = $('#fkw', m); if (j) { j.focus(); j.setSelectionRange(j.value.length, j.value.length); } };
     } else {
@@ -3144,7 +3394,7 @@ function foodSheet() {
           '<span class="mono accent" style="font-size:17px">' + v.kcal + ' kcal</span>' +
           '<span class="sub">　蛋白 ' + v.p + 'g · 碳水 ' + v.c + 'g · 脂肪 ' + v.f + 'g</span></div>' : '') +
         '<div class="row g10 mt16"><button class="btn ghost" data-a="reset">重选</button>' +
-        '<button class="btn pri" data-a="ok">加入今天</button></div></div>';
+        '<button class="btn pri" data-a="ok">加入' + esc(dayTxt) + '</button></div></div>';
       const i = $('#fg', m);
       if (i) i.oninput = e => {
         st.grams = e.target.value;
@@ -3161,17 +3411,46 @@ function foodSheet() {
     const a = b.dataset.a;
     if (a === 'close') { m.remove(); return; }
     if (a === 'cat') { st.cat = b.dataset.k; paint(); return; }
-    if (a === 'pick') { st.picked = N.getFood(b.dataset.id); st.grams = String(st.picked.unit || 100); paint(); return; }
+    if (a === 'pick') {
+      const f = findFood(b.dataset.id);
+      if (!f) { toast('这个食物已经不在了'); return; }
+      st.picked = f; st.grams = String(f.unit || 100); paint(); return;
+    }
     if (a === 'reset') { st.picked = null; st.grams = ''; paint(); return; }
     if (a === 'g') { st.grams = b.dataset.g; paint(); return; }
+    if (a === 'cfnew') { st.mode = 'custom'; st.cfCat = st.cfCat || 'protein'; paint(); return; }
+    if (a === 'cfback') { st.mode = 'list'; paint(); return; }
+    if (a === 'cfcat') { st.cfCat = b.dataset.k; paint(); return; }
+    if (a === 'cfdel') {
+      const f = findFood(b.dataset.id);
+      confirmDlg('删除「' + (f ? f.name : '') + '」？', '已经记录过的条目不受影响，只是以后不再出现在列表里。', '删除', true)
+        .then(yes => { if (yes) { DB.deleteCustomFood(b.dataset.id); paint(); } });
+      return;
+    }
+    if (a === 'cfsave') {
+      const val = id => { const el = $('#' + id, m); return el ? el.value.trim() : ''; };
+      const name = val('cfName');
+      const num = id => { const x = parseFloat(val(id)); return isNaN(x) || x < 0 ? null : Math.round(x * 10) / 10; };
+      const kc = num('cfK'), pp = num('cfP'), cc = num('cfC'), ff = num('cfF');
+      if (!name) { toast('先填名称'); return; }
+      if (kc === null || pp === null || cc === null || ff === null) { toast('四个营养数值都要填'); return; }
+      if (kc > 900) { toast('每 100g 不可能超过 900 kcal'); return; }
+      const f = { id: util.uid('cf'), name: name, cat: st.cfCat || 'protein',
+        kcal: kc, p: pp, c: cc, f: ff, unit: 100, custom: true };
+      DB.saveCustomFood(f);
+      st.mode = 'list'; st.picked = f; st.grams = '100';
+      toast('已添加 ' + name);
+      paint();
+      return;
+    }
     if (a === 'ok') {
       const g = parseFloat(st.grams) || 0;
       if (!st.picked || g <= 0) { toast('先填克数'); return; }
       const v = N.foodAmount(st.picked, g);
-      const k = util.dateKey(), day = DB.getNutriDay(k);
+      const day = DB.getNutriDay(theDay);
       day.items = day.items || [];
       day.items.push({ id: st.picked.id, name: st.picked.name, grams: g, kcal: v.kcal, p: v.p, c: v.c, f: v.f });
-      DB.saveNutriDay(k, day);
+      DB.saveNutriDay(theDay, day);
       toast('已记录 ' + st.picked.name + ' ' + g + 'g');
       st.picked = null; st.grams = ''; st.kw = '';
       paint(); render();
@@ -3194,8 +3473,7 @@ VIEWS.profile = {
     const pr = DB.getProfile();
     const tg = N.dailyTargets(pr);
     const all = DB.getSessions();
-    const bw = BW();
-    let ton = 0; all.forEach(s => { ton += sessionTon(s, bw); });
+    let ton = 0; all.forEach(s => (s.entries || []).forEach(e => { ton += P.sessionVolume(e); }));
     const bmi = pr.weight / Math.pow(pr.height / 100, 2);
     const bmiT = Math.round(bmi * 10) / 10 + '　' + (bmi < 18.5 ? '偏瘦' : bmi < 24 ? '正常' : bmi < 28 ? '偏重' : '肥胖');
     const rec = T.recommend(pr.trainDays, pr.experience);
@@ -3227,6 +3505,8 @@ VIEWS.profile = {
       '<div class="li tap" data-act="pfExp"><span>训练经验</span><span class="muted">' + EXP_NAMES[EXP_KEYS.indexOf(pr.experience)] + ' ›</span></div>' +
       '<div class="li tap" data-act="pfDays"><span>每周可训练天数</span><span class="muted">' + pr.trainDays + ' 天 ›</span></div>' +
       '<div class="li tap" data-act="pfRest"><span>默认组间休息</span><span class="muted">' + pr.restTimer + ' 秒 ›</span></div>' +
+      '<div class="li tap" data-act="pfSound"><span>休息结束提示音 <span class="tiny">（两声短音）</span></span>' +
+        '<span class="sw' + (pr.restSound === false ? '' : ' on') + '"><i></i></span></div>' +
       '<div class="tiny mt8">复合动作会自动在这个基础上多休息 60 秒。根据你的情况，推荐计划：' + esc(rec ? rec.name : '') + '</div>' +
       '<button class="btn ghost sm mt12" data-act="tab" data-k="schedule" style="width:100%">去套用计划</button></div>';
 
@@ -3288,23 +3568,25 @@ VIEWS.history = {
     if (p.id) {
       const s = DB.getSession(p.id);
       if (!s) return '<div class="empty">记录不存在</div>';
-      const bw = BW();
       let ton = 0, sets = 0;
       const rows = (s.entries || []).map(en => {
         const ex = EX.getExercise(en.exerciseId);
         const ws = P.workingSets(en.sets);
-        const v = ws.reduce((a, x) => a + P.setVolume(x, ex, bw), 0);
+        const v = ws.reduce((a, x) => a + P.setVolume(x), 0);
         ton += v; sets += ws.length;
         return '<div class="card"><div class="between tap" data-act="detail" data-id="' + esc(en.exerciseId) + '">' +
           '<div class="grow"><div class="h3">' + esc(ex ? ex.name : en.exerciseId) + '</div>' +
           '<div class="tiny mt4">' + esc(ex ? ex.primary.map(m => EX.MUSCLES[m].name).join('·') : '') + '</div></div>' +
           '<div class="tr"><div class="mono accent">' + Math.round(v) + ' kg</div>' +
-          '<div class="tiny mt4">' + (ex && ex.unit === 'sec'
-              ? '最长 ' + Math.round(P.bestScore(en.sets, ex, bw)) + ' 秒'
-              : '估算1RM ' + (Math.round(P.bestE1RM(en.sets, ex, bw) * 10) / 10)) + '</div></div></div>' +
+          '<div class="tiny mt4">估算1RM ' + (Math.round(P.bestE1RM(en.sets) * 10) / 10) + '</div></div></div>' +
           '<div class="pills">' + en.sets.map(x =>
-            '<span class="pill' + (x.warmup ? ' warm' : '') + '">' + esc(setText(x, ex)) +
-            (x.rpe ? ' <span class="tiny">RPE ' + x.rpe + '</span>' : '') + '</span>').join('') + '</div></div>';
+            '<span class="pill' + (x.warmup ? ' warm' : '') +
+              (x.type === 'drop' ? ' drop' : '') + (x.type === 'failure' ? ' fail' : '') + '">' +
+            x.weight + '×' + x.reps +
+            (x.type === 'drop' ? ' <span class="tiny">降</span>' : '') +
+            (x.type === 'failure' ? ' <span class="tiny">力竭</span>' : '') +
+            (x.rpe ? ' <span class="tiny">RPE ' + x.rpe + '</span>' : '') + '</span>').join('') + '</div>' +
+          (en.note ? '<div class="note mt12">' + esc(en.note) + '</div>' : '') + '</div>';
       }).join('');
 
       return '<div class="card"><div class="h1">' + esc(s.name || '训练') + '</div>' +
@@ -3317,18 +3599,17 @@ VIEWS.history = {
         '<div class="stat"><b>' + (s.entries || []).length + '</b><div class="tiny mt4">动作</div></div></div>' +
         (s.note ? '<div class="note mt16">' + esc(s.note) + '</div>' : '') + '</div>' +
         rows +
-        '<div class="row g10 mt16"><button class="btn ghost" data-act="hNote" data-id="' + esc(s.id) + '">备注</button>' +
+        '<div class="row g10 mt16"><button class="btn ghost" data-act="hEdit" data-id="' + esc(s.id) + '">编辑</button>' +
+        '<button class="btn ghost" data-act="hNote" data-id="' + esc(s.id) + '">备注</button>' +
         '<button class="btn dgr" data-act="hDel" data-id="' + esc(s.id) + '">删除</button></div>';
     }
 
     const all = DB.getSessions();
     if (!all.length) return '<div class="empty"><span class="ic">📖</span><div>还没有训练记录</div></div>';
-    const bwl = BW();
     const groups = {};
     all.forEach(s => {
-      let sets = 0;
-      const ton = sessionTon(s, bwl);
-      (s.entries || []).forEach(e => { sets += P.workingSets(e.sets).length; });
+      let ton = 0, sets = 0;
+      (s.entries || []).forEach(e => { ton += P.sessionVolume(e); sets += P.workingSets(e.sets).length; });
       (groups[s.date.slice(0, 7)] = groups[s.date.slice(0, 7)] || []).push({ s: s, ton: Math.round(ton), sets: sets });
     });
     return Object.keys(groups).sort().reverse().map(mo => {
@@ -3359,8 +3640,19 @@ VIEWS.backup = {
     const d = JSON.parse(json);
     p._json = json;
 
-    let out = '<div class="tabs">' + [['export', '导出备份'], ['import', '导入恢复']].map(x =>
+    let out = '<div class="tabs">' + [['export', '导出备份'], ['import', '导入恢复'], ['shadow', '影子备份']].map(x =>
       '<button data-act="bkTab" data-k="' + x[0] + '" class="' + (p.tab === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>';
+
+    // 上一次导入前的自动留底，可以撤回一次
+    const undo = DB.getUndo();
+    if (undo) {
+      const ago = Math.max(0, Math.round((Date.now() - undo.at) / 60000));
+      out += '<div class="card" style="border-color:rgba(96,165,250,.35)">' +
+        '<div class="row g8"><span class="tag i">可撤销</span></div>' +
+        '<div class="sub mt8">' + (ago < 60 ? ago + ' 分钟前' : Math.round(ago / 60) + ' 小时前') +
+          '做过一次导入，导入前的数据还留着一份。</div>' +
+        '<button class="btn ghost sm mt12" data-act="bkUndo" style="width:100%">撤销那次导入，恢复到导入前</button></div>';
+    }
 
     if (p.tab === 'export') {
       out += '<div class="card"><div class="h3">当前数据</div>' +
@@ -3374,18 +3666,51 @@ VIEWS.backup = {
         '<div class="tiny mt12">复制后粘贴到备忘录或发给自己保存；也可以下载成 .json 文件存到「文件」App 或网盘。</div></div>' +
         '<div class="sec">备份内容</div><div class="card">' +
         '<textarea class="ta" readonly id="bkTa">' + esc(json) + '</textarea></div>';
-    } else {
+    } else if (p.tab === 'import') {
       out += '<div class="card"><div class="h3">粘贴备份内容</div>' +
         '<div class="tiny mt4">长按下面的框选择「粘贴」，把之前导出的那一整段内容贴进来。</div>' +
         '<textarea class="ta edit mt12" id="bkIn" placeholder="在这里粘贴备份内容…">' + esc(p.txt || '') + '</textarea>' +
         '<div class="tiny mt12" id="bkInfo">' + esc(p.info || '') + '</div>' +
         '<div class="row g10 mt16"><button class="btn ghost" data-act="bkClear">清空</button>' +
-        '<button class="btn pri" data-act="bkDo">导入并覆盖</button></div></div>' +
-        '<div class="card"><div class="tiny">导入会用备份里的内容整体替换这台设备上的训练记录、周计划、饮食和体重数据。建议先在「导出备份」里复制一份当前数据留底。</div></div>';
+        '<button class="btn pri" data-act="bkDo">导入</button></div></div>' +
+        '<div class="card"><div class="h3">两种导入方式</div>' +
+        '<div class="tiny mt8"><b class="accent">合并</b>：把备份里的记录并进来，同一次训练（按 id）取更晚结束的那份，' +
+          '体重按日期去重，饮食按日期合并，收藏取并集。两台设备都在用、或者换手机时用这个，不会互相吃掉。' +
+          '身体数据和周计划保留这台设备上的。</div>' +
+        '<div class="tiny mt8"><b class="warn">覆盖</b>：用备份整体替换本机数据，行为和以前一样。恢复到某个时间点用这个。</div>' +
+        '<div class="tiny mt8">两种方式都会在动手前自动留一份底，导错了可以在上面「撤销那次导入」。</div></div>';
+    } else {
+      out += '<div class="card"><div class="h3">影子备份</div>' +
+        '<div class="tiny mt8">每次保存训练后自动往 IndexedDB 写一份完整快照，保留最近 3 份。' +
+          'iOS 清理网页存储时 localStorage 往往先没，这是第二道保险 —— 但它仍然在这台手机上，' +
+          '换手机、手机丢了都救不回来，该导出的备份还是要导。</div></div>';
+      if (!p._shadow) {
+        out += '<div class="card"><div class="tiny">正在读取…</div></div>';
+      } else if (!p._shadow.length) {
+        out += '<div class="empty"><span class="ic">🗂</span><div>还没有影子备份</div>' +
+          '<div class="tiny mt8">完成一次训练之后就会自动生成</div></div>';
+      } else {
+        out += '<div class="card">' + p._shadow.map((b, i) => {
+          const dt = new Date(b.at);
+          return '<div class="li"><div class="grow"><div class="h3">' +
+            util.dateKey(dt) + ' ' + util.fmtTime(b.at) + '</div>' +
+            '<div class="tiny mt4">' + b.sessions + ' 次训练 · ' + ((b.data || '').length / 1024).toFixed(1) + ' KB</div></div>' +
+            '<button class="btn ghost xs" data-act="bkShadow" data-i="' + i + '">恢复</button></div>';
+        }).join('') + '</div>';
+      }
     }
     return out;
   },
   after(p) {
+    // 影子备份是异步读的，读完再重绘一次；只读一次，避免死循环
+    if (p.tab === 'shadow' && !p._shadow && !p._shadowLoading) {
+      p._shadowLoading = true;
+      DB.shadowList().then(list => {
+        p._shadow = list || [];
+        p._shadowLoading = false;
+        if (top() && top().view === 'backup') render();
+      });
+    }
     const el = $('#bkIn');
     if (el) el.oninput = e => {
       p.txt = e.target.value;
@@ -3428,7 +3753,7 @@ const H = {
   applySug(d, p) {
     const i = +d.i, en = p.s.entries[i];
     const ex = EX.getExercise(en.exerciseId);
-    const sug = P.suggestNext(ex, DB.historyOf(en.exerciseId, 6), { bodyWeight: BW() });
+    const sug = P.suggestNext(ex, DB.historyOf(en.exerciseId, 6));
     en.sets.forEach((st, j) => {
       if (st.done) return;
       st.weight = sug.weight || st.weight;
@@ -3438,7 +3763,7 @@ const H = {
       const w = row.querySelector('[data-in="w"]'); if (w) w.value = st.weight;
       const r = row.querySelector('[data-in="r"]'); if (r) r.value = st.reps;
     });
-    DB.setActive(p.s);
+    touch(p);
     woPatchTotals(p);
     toast('已套用建议');
   },
@@ -3449,11 +3774,16 @@ const H = {
     if (!st.done) {
       if (!st.reps) { toast('先填次数'); return; }
       st.done = true; vibrate(14);
-      const ex = EX.getExercise(p.s.entries[i].exerciseId);
-      const base = DB.getProfile().restTimer || 120;
-      startRest(ex && ex.type === 'compound' ? base + 60 : base);
+      // 这是一次真实的用户手势，借它把音频解锁掉，休息结束时才响得出来
+      unlockAudio();
+      // 超级组中间的动作不休息，只有做完整组的最后一个动作才起计时
+      if (!p.isEdit && !p.s.entries[i].ssNext) {
+        const ex = EX.getExercise(p.s.entries[i].exerciseId);
+        const base = DB.getProfile().restTimer || 120;
+        startRest(ex && ex.type === 'compound' ? base + 60 : base);
+      }
     } else st.done = false;
-    DB.setActive(p.s);
+    touch(p);
 
     const row = $('.setrow[data-row="' + i + '-' + j + '"]');
     if (!row) { render(); return; }
@@ -3463,29 +3793,39 @@ const H = {
     woPatchTotals(p);
   },
 
-  toggleWarm(d, p) {
+  /** 点组号：正常 / 热身 / 递减组 / 力竭组 */
+  async setType(d, p) {
     const i = +d.i, j = +d.j;
     const st = p.s.entries[i].sets[j];
-    st.warmup = !st.warmup;
-    DB.setActive(p.s);
+    const cur = st.warmup ? 1 : (st.type === 'drop' ? 2 : (st.type === 'failure' ? 3 : 0));
+    const names = ['正常组', '热身组 · 不计容量', '递减组 · 计容量', '力竭组 · 计容量，不进平均 RPE'];
+    const k = await sheetPick('第 ' + (j + 1) + ' 组', names.map((x, n) => (n === cur ? '● ' : '○ ') + x));
+    if (k < 0 || k === cur) return;
+    st.warmup = (k === 1);
+    if (k === 2) st.type = 'drop';
+    else if (k === 3) st.type = 'failure';
+    else delete st.type;                 // 普通组不写字段，导出的数据不会变胖
+    touch(p);
+    woPatchSets(p, i);                   // 行的样式和标记都变了，重建这一张卡的组列表
+  },
 
-    const row = $('.setrow[data-row="' + i + '-' + j + '"]');
-    if (!row) { render(); return; }
-    row.classList.toggle('warm', st.warmup);
-    const no = row.querySelector('.setno');
-    if (no) no.textContent = st.warmup ? '热' : (j + 1);
-    woPatchTotals(p);
+  /** 把当前动作和下一个动作串成超级组 */
+  ssTog(d, p) {
+    const i = +d.i, arr = p.s.entries;
+    if (i >= arr.length - 1) { toast('后面没有动作了'); return; }
+    if (arr[i].ssNext) delete arr[i].ssNext; else arr[i].ssNext = true;
+    save(p);
   },
 
   addSet(d, p) {
     const i = +d.i, arr = p.s.entries[i].sets, last = arr[arr.length - 1];
     arr.push(last ? { weight: last.weight, reps: last.reps, rpe: 0, done: false, warmup: false }
                   : { weight: '', reps: '', rpe: 0, done: false, warmup: false });
-    DB.setActive(p.s);
+    touch(p);
 
     const box = $('#sets-' + i);
     if (!box) { render(); return; }
-    box.insertAdjacentHTML('beforeend', setRowHTML(arr[arr.length - 1], i, arr.length - 1, exOf(p.s.entries[i].exerciseId)));
+    box.insertAdjacentHTML('beforeend', setRowHTML(arr[arr.length - 1], i, arr.length - 1));
     woPatchTotals(p);
   },
 
@@ -3500,7 +3840,7 @@ const H = {
       if (!await confirmDlg('删除这一组？', '第 ' + (j + 1) + ' 组（' + what + '）已经打勾完成，删掉就没了。', '删除', true)) return;
     }
     arr.splice(j, 1);
-    DB.setActive(p.s);
+    touch(p);
 
     const box = $('#sets-' + i);
     const row = box && box.querySelector('.setrow[data-row="' + i + '-' + j + '"]');
@@ -3517,7 +3857,7 @@ const H = {
     const plan = P.warmupPlan(parseFloat(work.weight) || 0, ex && ex.type === 'compound');
     if (!plan.length) { toast('先填一个工作重量'); return; }
     en.sets = plan.map(w => ({ weight: w.weight, reps: w.reps, rpe: 0, done: false, warmup: true })).concat(en.sets);
-    DB.setActive(p.s);
+    touch(p);
     woPatchSets(p, i);   // 结构变了，但只重建这一张卡片的组列表
   },
   plates(d, p) {
@@ -3532,12 +3872,20 @@ const H = {
   },
   moveUp(d, p) {
     const i = +d.i; if (i === 0) return;
-    const e = p.s.entries; const t = e[i - 1]; e[i - 1] = e[i]; e[i] = t; save(p);
+    const e = p.s.entries; const t = e[i - 1]; e[i - 1] = e[i]; e[i] = t;
+    // 顺序变了，原来的超级组配对就不成立了，直接解开这两个，别留下莫名其妙的串接
+    delete e[i - 1].ssNext; delete e[i].ssNext;
+    if (i - 2 >= 0) delete e[i - 2].ssNext;
+    save(p);
   },
   async rmEx(d, p) {
     const i = +d.i, name = EX.exerciseName(p.s.entries[i].exerciseId);
     if (await confirmDlg('移除 ' + name + '？', '该动作已记录的组会一起删除。', '移除', true)) {
-      p.s.entries.splice(i, 1); save(p);
+      p.s.entries.splice(i, 1);
+      if (i > 0) delete p.s.entries[i - 1].ssNext;                 // 被删掉的那一环断了
+      const last = p.s.entries[p.s.entries.length - 1];
+      if (last) delete last.ssNext;                                // 最后一个不能再指向下一个
+      save(p);
     }
   },
   addEx(d, p) {
@@ -3546,7 +3894,7 @@ const H = {
         if (p.s.entries.some(e => e.exerciseId === id)) return;
         const en = buildEntry(id, null); if (en) p.s.entries.push(en);
       });
-      DB.setActive(p.s);
+      touch(p);
     }});
   },
   async rename(d, p) {
@@ -3558,41 +3906,20 @@ const H = {
       DB.clearActive(); stopRest(); pop();
     }
   },
-  async finish(d, p) {
-    const s = p.s;
-    const pending = woUnticked(s);                 // 填了数据但没打勾的组
-    const ticked = woTotalsIf(s, false);
-    const withAll = woTotalsIf(s, true);
+  async finish(d, p) { if (await finishSession(p.s)) pop(); },
 
-    if (!ticked.sets && !pending.length) { toast('还没有完成任何一组'); return; }
-
-    let markAll = false;
-    if (pending.length) {
-      // 有数据没打勾 —— 老版本会直接丢掉且不告诉用户，这里必须让用户自己选
-      const r = await choiceDlg(
-        '结束训练',
-        '这次训练有 ' + pending.length + ' 组填了数据但没打勾。选「只保存打了勾的」会丢掉这些组。',
-        [
-          { label: '全部算完成并保存 · ' + withAll.sets + ' 组 ' + withAll.ton + ' kg', kind: 'pri' },
-          { label: '只保存打了勾的 · ' + ticked.sets + ' 组 ' + ticked.ton + ' kg', kind: 'ghost' },
-          { label: '返回检查', kind: 'ghost' }
-        ]
-      );
-      if (r !== 0 && r !== 1) return;               // 返回检查 / 点遮罩关闭
-      markAll = (r === 0);
-      if (!markAll && !ticked.sets) { toast('那样就一组都不会保存了'); return; }
-      if (markAll) pending.forEach(x => { x.set.done = true; });
-    } else {
-      if (!await confirmDlg('结束训练', '共完成 ' + ticked.sets + ' 组，总吨位 ' + ticked.ton + ' kg。', '保存')) return;
-    }
-
-    s.endTime = Date.now();
-    s.entries = s.entries.map(en => Object.assign({}, en, { sets: en.sets.filter(x => x.done) }))
-                         .filter(en => en.sets.length > 0);
-    DB.saveSession(s); DB.clearActive(); stopRest();
-    toast('已保存 ' + (markAll ? withAll.sets : ticked.sets) + ' 组'); pop();
+  /** 首页超时卡片上的「结束并保存」：不用先进训练页，直接走同一套结束逻辑 */
+  async finishStale() {
+    const a = DB.getActive();
+    if (!a) { render(); return; }
+    if (await finishSession(a)) render();
   },
-  'rest+': () => { if (S.restTimer) { S.restLeft += 30; S.restTotal = Math.max(S.restTotal, S.restLeft); } },
+  'rest+': () => {
+    if (!S.restTimer) return;
+    S.restEndAt += 30000;
+    S.restTotal = Math.max(S.restTotal, restLeftSec());   // 进度条不至于超过 100%
+    paintRest();
+  },
   'rest0': () => stopRest(),
 
   /* --- picker --- */
@@ -3644,15 +3971,47 @@ const H = {
   /* --- 饮食 --- */
   nuTab(d, p) { p.tab = d.k; render(); },
   nuDay(d, p) { p.isTrain = !p.isTrain; render(); },
-  nuAdd() { foodSheet(); },
-  nuDel(d) {
-    const k = util.dateKey(), day = DB.getNutriDay(k);
+  nuAdd(d, p) { foodSheet(nuDate(p)); },
+  nuDel(d, p) {
+    const k = nuDate(p), day = DB.getNutriDay(k);
     day.items.splice(+d.i, 1); DB.saveNutriDay(k, day); render();
   },
-  async nuClear() {
-    if (await confirmDlg('清空今天的记录？', '', '清空', true)) {
-      DB.saveNutriDay(util.dateKey(), { items: [] }); render();
+  async nuClear(d, p) {
+    const k = nuDate(p);
+    if (await confirmDlg('清空 ' + k + ' 的记录？', '只影响这一天，其他日期不受影响。', '清空', true)) {
+      DB.saveNutriDay(k, { items: [] }); render();
     }
+  },
+  /* 日期切换：换天之后把训练日/休息日的手动选择清掉，重新按那天自动判断 */
+  nuPrev(d, p) {
+    p.date = util.dateKey(util.addDays(util.parseKey(nuDate(p)), -1));
+    p.isTrain = undefined; render();
+  },
+  nuNext(d, p) {
+    const nx = util.dateKey(util.addDays(util.parseKey(nuDate(p)), 1));
+    if (nx > util.dateKey()) { toast('还没到那天'); return; }
+    p.date = nx; p.isTrain = undefined; render();
+  },
+  async nuPickDate(d, p) {
+    const days = [];
+    for (let i = 0; i < 30; i++) days.push(util.dateKey(util.addDays(new Date(), -i)));
+    const i = await sheetPick('选择日期', days.map(k => {
+      const dt = util.parseKey(k);
+      const n = (DB.getNutriDay(k).items || []).length;
+      return (dt.getMonth() + 1) + '月' + dt.getDate() + '日 ' + util.DAY_NAMES[util.isoDay(dt)] +
+             '　' + dayLabel(k) + (n ? '　已记 ' + n + ' 条' : '');
+    }));
+    if (i >= 0) { p.date = days[i]; p.isTrain = undefined; render(); }
+  },
+  /** 常吃：直接复制最近一次那条记录，不依赖食物库还在不在 */
+  nuFav(d, p) {
+    const f = DB.frequentFoods(30, 8)[+d.i];
+    if (!f) return;
+    const k = nuDate(p), day = DB.getNutriDay(k);
+    day.items = (day.items || []).concat([Object.assign({}, f.item)]);
+    DB.saveNutriDay(k, day);
+    toast('已加入 ' + f.name + ' ' + f.item.grams + 'g');
+    render();
   },
 
   /* --- 我的 --- */
@@ -3660,6 +4019,13 @@ const H = {
   async pfExp()    { const i = await sheetPick('训练经验', EXP_NAMES); if (i >= 0) { DB.saveProfile({ experience: EXP_KEYS[i] }); render(); } },
   async pfDays()   { const i = await sheetPick('每周可训练天数', ['1 天', '2 天', '3 天', '4 天', '5 天', '6 天', '7 天']); if (i >= 0) { DB.saveProfile({ trainDays: i + 1 }); render(); } },
   async pfRest()   { const v = [60, 90, 120, 150, 180]; const i = await sheetPick('默认组间休息', v.map(x => x + ' 秒')); if (i >= 0) { DB.saveProfile({ restTimer: v[i] }); render(); } },
+  pfSound() {
+    const on = DB.getProfile().restSound !== false;
+    DB.saveProfile({ restSound: !on });
+    // 打开时试听一声：这次点击本身就是用户手势，顺便把 iOS 的音频解锁掉
+    if (!on) beep();
+    render();
+  },
   async pfAct()    { const i = await sheetPick('日常活动量', ACT_NAMES); if (i >= 0) { DB.saveProfile({ activity: N.ACTIVITY[i].v }); render(); } },
   async pfGoal()   { const i = await sheetPick('目标', GOAL_NAMES); if (i >= 0) { DB.saveProfile({ goal: N.GOALS[i].key }); render(); } },
   logW() {
@@ -3673,7 +4039,7 @@ const H = {
   },
 
   /* --- 备份 --- */
-  bkTab(d, p) { p.tab = d.k; render(); },
+  bkTab(d, p) { p.tab = d.k; p._shadow = null; p._shadowLoading = false; render(); },
   bkCopy(d, p) {
     const txt = p._json;
     const done = () => { DB.markExported(); toast('已复制，粘贴到备忘录保存'); };
@@ -3692,15 +4058,48 @@ const H = {
       DB.markExported(); toast('已开始下载');
     } catch (e) { toast('下载失败，用「复制备份内容」吧'); }
   },
+  updNow: () => location.reload(),
+  updLater: () => { const b = $('#updBar'); if (b) b.remove(); },
   bkClear(d, p) { p.txt = ''; p.info = ''; render(); },
   async bkDo(d, p) {
     const v = (p.txt || '').trim();
     if (!v) { toast('先把备份内容粘贴进来'); return; }
     let dd; try { dd = JSON.parse(v); } catch (e) { toast('内容不是有效的备份数据'); return; }
     if (!dd || !dd.v) { toast('内容不是本应用的备份数据'); return; }
-    if (!await confirmDlg('确认导入？', '会覆盖当前设备上的全部数据（' + (dd.sessions || []).length + ' 次训练），无法撤销。', '导入', true)) return;
-    try { DB.importAll(dd); p.txt = ''; p.info = ''; toast('导入成功'); render(); }
-    catch (e) { toast('导入失败：' + e.message); }
+
+    const mine = DB.getSessions().length, theirs = (dd.sessions || []).length;
+    const r = await choiceDlg('怎么导入这 ' + theirs + ' 次训练？',
+      '本机现在有 ' + mine + ' 次训练。导入前会自动留一份底，之后可以撤销一次。',
+      [
+        { label: '合并 · 两边的记录都保留', kind: 'pri' },
+        { label: '覆盖 · 用备份替换本机全部数据', kind: 'dgr' },
+        { label: '取消', kind: 'ghost' }
+      ]);
+    if (r !== 0 && r !== 1) return;
+    try {
+      DB.importAll(dd, r === 0 ? 'merge' : 'replace');
+      p.txt = ''; p.info = '';
+      toast(r === 0 ? '已合并，现在共 ' + DB.getSessions().length + ' 次训练' : '已覆盖导入');
+      render();
+    } catch (e) { toast('导入失败：' + e.message); }
+  },
+  async bkUndo() {
+    const u = DB.getUndo();
+    if (!u) { toast('没有可撤销的导入'); return; }
+    if (!await confirmDlg('撤销那次导入？', '会恢复到导入之前的数据，导入进来的内容将被丢弃。', '撤销', true)) return;
+    if (DB.undoImport()) { toast('已恢复到导入前'); render(); } else toast('撤销失败');
+  },
+  async bkShadow(d, p) {
+    const b = (p._shadow || [])[+d.i];
+    if (!b) return;
+    const dt = new Date(b.at);
+    if (!await confirmDlg('从这份影子备份恢复？',
+      util.dateKey(dt) + ' ' + util.fmtTime(b.at) + ' 的快照，' + b.sessions + ' 次训练。' +
+      '会覆盖本机当前数据，但恢复前同样会留底，可以再撤销回来。', '恢复', true)) return;
+    try {
+      DB.importAll(JSON.parse(b.data), 'replace');
+      toast('已从影子备份恢复'); render();
+    } catch (e) { toast('恢复失败：' + e.message); }
   },
 
   /* --- 历史 --- */
@@ -3713,6 +4112,54 @@ const H = {
     const s = DB.getSession(d.id);
     const v = await promptDlg('训练备注', s.note || '', '今天状态怎么样？');
     if (v !== null) { s.note = v; DB.saveSession(s); render(); }
+  },
+
+  /* --- 编辑已保存的训练 --- */
+  hEdit(d) {
+    const s = DB.getSession(d.id);
+    if (!s) { toast('记录不存在'); return; }
+    // getSession 每次都是从 localStorage 重新 parse 出来的新对象，
+    // 这里再深拷一次，明确表示「取消」绝不会影响原记录。
+    push('workout', { s: JSON.parse(JSON.stringify(s)), open: -1, isEdit: true });
+  },
+
+  async edSave(d, p) {
+    const s = p.s;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s.date || '')) { toast('日期格式不对'); return; }
+
+    const pending = woUnticked(s);                 // 填了数据但没打勾的组
+    const ticked = woTotalsIf(s, false);
+    const withAll = woTotalsIf(s, true);
+    let markAll = false;
+    if (pending.length) {
+      const r = await choiceDlg(
+        '保存修改',
+        '有 ' + pending.length + ' 组填了数据但没打勾。没打勾的组不会被保存。',
+        [
+          { label: '全部算完成并保存 · ' + withAll.sets + ' 组 ' + withAll.ton + ' kg', kind: 'pri' },
+          { label: '只保存打了勾的 · ' + ticked.sets + ' 组 ' + ticked.ton + ' kg', kind: 'ghost' },
+          { label: '返回检查', kind: 'ghost' }
+        ]
+      );
+      if (r !== 0 && r !== 1) return;
+      markAll = (r === 0);
+      if (markAll) pending.forEach(x => { x.set.done = true; });
+    }
+
+    const kept = s.entries.map(en => Object.assign({}, en, { sets: en.sets.filter(x => x.done) }))
+                          .filter(en => en.sets.length > 0);
+    if (!kept.length) { toast('一组都不剩了。要删掉整次训练请用详情页的「删除」'); return; }
+    trimSuperset(kept);
+    s.entries = kept;
+
+    // id / startTime 原样带着，saveSession 按 id 覆盖并按 date 重新排序
+    DB.saveSession(s);
+    toast('已保存修改'); pop();
+  },
+
+  async edCancel(d, p) {
+    if (p._dirty && !await confirmDlg('放弃这次编辑？', '刚才的改动不会保存，原记录保持不变。', '放弃修改', true)) return;
+    pop();
   }
 };
 
@@ -3724,7 +4171,64 @@ function fallbackCopy(txt, cb) {
   ta.remove();
 }
 
-function save(p) { DB.setActive(p.s); render(); }
+function save(p) { touch(p); render(); }
+
+/**
+ * 结束并保存一次训练，返回是否真的保存了。
+ * 训练页的「完成训练」和首页超时卡片的「结束并保存」共用这一套。
+ */
+async function finishSession(s) {
+  const pending = woUnticked(s);                 // 填了数据但没打勾的组
+  const ticked = woTotalsIf(s, false);
+  const withAll = woTotalsIf(s, true);
+
+  if (!ticked.sets && !pending.length) { toast('还没有完成任何一组'); return false; }
+
+  let markAll = false;
+  if (pending.length) {
+    // 有数据没打勾 —— 老版本会直接丢掉且不告诉用户，这里必须让用户自己选
+    const r = await choiceDlg(
+      '结束训练',
+      '这次训练有 ' + pending.length + ' 组填了数据但没打勾。选「只保存打了勾的」会丢掉这些组。',
+      [
+        { label: '全部算完成并保存 · ' + withAll.sets + ' 组 ' + withAll.ton + ' kg', kind: 'pri' },
+        { label: '只保存打了勾的 · ' + ticked.sets + ' 组 ' + ticked.ton + ' kg', kind: 'ghost' },
+        { label: '返回检查', kind: 'ghost' }
+      ]
+    );
+    if (r !== 0 && r !== 1) return false;         // 返回检查 / 点遮罩关闭
+    markAll = (r === 0);
+    if (!markAll && !ticked.sets) { toast('那样就一组都不会保存了'); return false; }
+    if (markAll) pending.forEach(x => { x.set.done = true; });
+  } else {
+    if (!await confirmDlg('结束训练', '共完成 ' + ticked.sets + ' 组，总吨位 ' + ticked.ton + ' kg。', '保存')) return false;
+  }
+
+  const end = Date.now();
+  const endKey = util.dateKey(new Date(end));
+  // 23:50 开练、00:30 结束：默认仍然算开始那天，但得让用户自己定，
+  // 因为 date 决定了这次训练进哪一周的容量统计、算哪天的 PB。
+  if (s.date && endKey !== s.date) {
+    const r = await choiceDlg(
+      '这次训练算哪一天？',
+      s.date + ' 开始，' + endKey + ' 结束。日期决定它进哪一周的统计。',
+      [
+        { label: '算开始那天 · ' + s.date, kind: 'pri' },
+        { label: '算结束那天 · ' + endKey, kind: 'ghost' }
+      ]
+    );
+    if (r === 1) s.date = endKey;                 // 关掉弹窗 = 用默认的开始那天
+  }
+
+  s.endTime = end;
+  s.entries = s.entries.map(en => Object.assign({}, en, { sets: en.sets.filter(x => x.done) }))
+                       .filter(en => en.sets.length > 0);
+  trimSuperset(s.entries);
+  DB.saveSession(s); DB.clearActive(); stopRest();
+  DB.shadowSave();          // 影子备份，异步、失败不影响保存
+  toast('已保存 ' + (markAll ? withAll.sets : ticked.sets) + ' 组');
+  return true;
+}
 
 function openWorkout(planId, dayKey) {
   let s = DB.getActive();
@@ -3773,6 +4277,13 @@ document.addEventListener('click', e => {
 /* 训练页输入：直接改模型，不触发重绘，避免键盘闪烁 */
 document.addEventListener('input', e => {
   const el = e.target;
+  // 动作备注：只改模型，不重绘（重绘会把正在打字的输入框换掉）
+  if (el.dataset && el.dataset.en === 'note') {
+    const t0 = top(); if (!t0 || t0.view !== 'workout') return;
+    const en = t0.p.s.entries[+el.dataset.i];
+    if (en) { en.note = el.value; touch(t0.p); }
+    return;
+  }
   const kind = el.dataset && el.dataset.in;
   if (!kind) return;
   const t = top(); if (!t || t.view !== 'workout') return;
@@ -3780,14 +4291,23 @@ document.addEventListener('input', e => {
   const v = el.value;
   if (kind === 'w') st.weight = v === '' ? '' : (parseFloat(v) || 0);
   else if (kind === 'r') st.reps = v === '' ? '' : (parseInt(v, 10) || 0);
-  DB.setActive(t.p.s);
+  touch(t.p);
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  // 编辑态改训练日期：只改内存里的副本，保存时才写回
+  if (el.id === 'edDate') {
+    const t0 = top();
+    if (t0 && t0.view === 'workout' && t0.p.isEdit && el.value) {
+      t0.p.s.date = el.value;
+      touch(t0.p);
+    }
+    return;
+  }
   if (!el.dataset || el.dataset.in !== 'rpe') return;
   const t = top(); if (!t || t.view !== 'workout') return;
   t.p.s.entries[+el.dataset.i].sets[+el.dataset.j].rpe = parseFloat(el.value) || 0;
-  DB.setActive(t.p.s);
+  touch(t.p);
 });
 
 /* 存储写失败提示 */
@@ -3800,18 +4320,39 @@ if (navigator.storage && navigator.storage.persist) {
   navigator.storage.persisted().then(p => { if (!p) navigator.storage.persist(); }).catch(() => {});
 }
 
-/* Service Worker */
+/* Service Worker。
+   sw.js 对页面走 stale-while-revalidate：先给缓存（秒开），同时后台拉新版本，
+   拉到不一样的内容就 postMessage 过来，这里挂一条提示让用户自己决定什么时候刷新
+   —— 不自动刷新，正在记训练时页面突然重载比看到旧版本糟得多。 */
+function showUpdateBar() {
+  if ($('#updBar')) return;
+  const el = document.createElement('div');
+  el.className = 'updbar'; el.id = 'updBar';
+  el.innerHTML = '<span>有新版本</span>' +
+    '<span class="row g10"><button class="tiny" data-act="updLater">稍后</button>' +
+    '<button class="btn pri xs" data-act="updNow">刷新</button></span>';
+  document.body.appendChild(el);
+}
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data && e.data.type === 'update-ready') showUpdateBar();
+  });
+  // 后台那次更新可能在页面还没挂上监听器时就完成了，所以启动后主动问一次
+  navigator.serviceWorker.ready.then(() => {
+    const c = navigator.serviceWorker.controller;
+    if (c) c.postMessage({ type: 'check-update' });
+  }).catch(() => {});
 }
 
 /* 安卓返回键 / 浏览器后退 */
 window.addEventListener('popstate', () => { if (S.stack.length) { pop(); history.pushState(null, ''); } });
 history.pushState(null, '');
 
-/* 启动 */
+/* 启动：先把上次的位置恢复出来，再画第一帧 */
+restoreNav();
 render();
 window.__app = { S: S, render: render, go: go, push: push, curP: curP, DB: DB, VIEWS: VIEWS };
 
