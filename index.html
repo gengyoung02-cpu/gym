@@ -451,6 +451,42 @@ const EQUIPS = [
 const E = (id, name, part, equip, type, primary, secondary, repRange, inc, pattern, level, tips) =>
   ({ id, name, part, equip, type, primary, secondary, repRange, inc, pattern, level, tips });
 
+/**
+ * 自重动作的「体重占比系数」bwFactor —— 该动作实际要移动的重量约等于 体重 × bwFactor。
+ * 有效负荷 = 体重 × bwFactor + 额外负重（腰带/负重背心/夹哑铃）。
+ *
+ * 取值依据（常见运动生物力学估值，取区间中位，宁可保守）：
+ *  · 引体/双杠：整个身体悬在支点下，除去支撑手臂本身，约 95%~100% 体重 → 取 1.0
+ *  · 俯卧撑：力台实测支撑相约占体重 64%（下放位约 70%，顶位约 64%）→ 取 0.65
+ *  · 悬垂举腿 / 健腹轮：主要移动下肢与骨盆，下肢约占体重 45%~50% → 取 0.5
+ *  · 山羊挺身：躯干+头臂约占体重 45%~50% → 取 0.5
+ *  · 平板支撑：静力支撑，按 0.5 折算（它是按时长记录的，吨位另计，见 progression）
+ *  · 俄罗斯转体：仅躯干上部参与旋转 → 取 0.4
+ * 这些是估值不是精确测力，目的是让自重动作能进入同一套渐进与吨位口径，
+ * 而不是精确到公斤。系数固定，所以同一动作的历史对比始终自洽。
+ */
+const BW_FACTOR = {
+  'pullup': 1.0,
+  'dips-chest': 1.0,
+  'dips-triceps': 1.0,
+  'pushup': 0.65,
+  'hanging-leg-raise': 0.5,
+  'ab-wheel': 0.5,
+  'hyperextension': 0.5,
+  'plank': 0.5,
+  'russian-twist': 0.4
+};
+
+/** 记录单位：'reps' 按次数（默认），'sec' 按秒 */
+const UNIT = { 'plank': 'sec' };
+
+/** 加不了重量的动作（inc=0）靠换更难的变式来渐进 */
+const PROGRESS_TIP = {
+  'pushup': '做满上限后换更难的变式：脚垫高俯卧撑 → 单侧偏重俯卧撑 → 背上放片/负重背心。',
+  'plank': '做满上限后换更难的变式：单手或单脚平板 → 背上放杠铃片 → 长杠杆（手肘前移）。',
+  'ab-wheel': '做满上限后换更难的变式：跪姿加大滚出距离 → 站姿贴墙 → 站姿完全滚出。'
+};
+
 const EXERCISES = [
   /* ---------------- 胸 ---------------- */
   E('bb-bench','杠铃平板卧推','chest','barbell','compound',['chest'],['frontDelt','triceps'],[5,8],2.5,'push',1,'肩胛后缩下沉锁死，杠铃触胸乳头连线，前臂全程垂直地面。'),
@@ -529,7 +565,7 @@ const EXERCISES = [
   /* ---------------- 核心 ---------------- */
   E('hanging-leg-raise','悬垂举腿','core','body','isolation',['abs'],['forearms'],[10,15],2.5,'core',2,'靠卷腹把骨盆后倾，不要单纯靠屈髋摆腿。'),
   E('cable-crunch','绳索跪姿卷腹','core','cable','isolation',['abs'],[],[12,15],2.5,'core',1,'腹肌可以负重渐进，用脊柱屈曲而不是屈髋。'),
-  E('plank','平板支撑','core','body','isolation',['abs'],['lowerBack'],[30,60],0,'core',1,'记录以秒为单位，臀部不塌不翘，主动收紧腹横肌。'),
+  E('plank','平板支撑','core','body','isolation',['abs'],['lowerBack'],[30,60],0,'core',1,'按秒记录，臀部不塌不翘，主动收紧腹横肌。'),
   E('ab-wheel','健腹轮','core','body','isolation',['abs'],['lats'],[8,15],0,'core',2,'全程骨盆后倾，腰部不能出现下塌。'),
   E('russian-twist','俄罗斯转体','core','body','isolation',['abs'],[],[15,20],2,'core',1,'旋转由躯干发起，不是手臂左右摆。'),
   E('pallof-press','Pallof 推举','core','cable','isolation',['abs'],[],[12,15],2.5,'core',2,'抗旋转训练，核心稳定性最实用的动作。')
@@ -611,6 +647,10 @@ const ALIASES = {
 
 const BY_ID = {};
 EXERCISES.forEach(e => {
+  // 自重标记：有 bwFactor 的就是自重动作，weight 字段语义变为「额外负重」
+  if (BW_FACTOR[e.id] != null) { e.bodyweight = true; e.bwFactor = BW_FACTOR[e.id]; }
+  e.unit = UNIT[e.id] || 'reps';
+  if (PROGRESS_TIP[e.id]) e.progressTip = PROGRESS_TIP[e.id];
   BY_ID[e.id] = e;
   const part = (PARTS.find(p => p.key === e.part) || {}).name || '';
   const equip = (EQUIPS.find(q => q.key === e.equip) || {}).name || '';
@@ -619,6 +659,13 @@ EXERCISES.forEach(e => {
 });
 
 function getExercise(id) { return BY_ID[id] || null; }
+
+/** 该动作的计数单位文案：'次' 或 '秒' */
+function unitName(ex) { return (ex && ex.unit === 'sec') ? '秒' : '次'; }
+/** 训练页里那一列的表头：自重动作填的是额外负重 */
+function loadLabel(ex) { return (ex && ex.bodyweight) ? '负重kg' : '重量kg'; }
+/** 该列为空时的占位提示 */
+function loadPlaceholder(ex) { return (ex && ex.bodyweight) ? '自重' : '—'; }
 function exerciseName(id) { const e = BY_ID[id]; return e ? e.name : id; }
 function listByPart(part) { return EXERCISES.filter(e => e.part === part); }
 
@@ -635,8 +682,9 @@ function search(kw) {
 }
 
 module.exports = {
-  MUSCLES, VOLUME_LANDMARKS, PARTS, EQUIPS, EXERCISES, ALIASES,
-  getExercise, exerciseName, listByPart, search
+  MUSCLES, VOLUME_LANDMARKS, PARTS, EQUIPS, EXERCISES, ALIASES, BW_FACTOR, UNIT, PROGRESS_TIP,
+  getExercise, exerciseName, listByPart, search,
+  unitName, loadLabel, loadPlaceholder
 };
 
 return module.exports;})();
@@ -849,6 +897,29 @@ __m["progression"]=(function(){var module={exports:{}};var exports=module.export
  * 结合 RPE(自觉用力程度) 修正，并对停滞自动给出减载(deload)方案。
  */
 
+/* ---------------- 动作类型与有效负荷 ----------------
+   自重动作的 set.weight 语义是「额外负重 kg」（0 = 纯自重），
+   真正被移动的重量是 体重 × bwFactor + 额外负重。
+   本模块保持纯函数：体重一律由调用方通过参数传入，绝不在这里读 storage。
+   所有 ex / bw 参数都可省略 —— 省略时退化成「weight 就是全部负荷」的老行为，
+   这样老的调用点和老数据都不会出错。                                   */
+
+function isBodyweight(ex) { return !!(ex && ex.bodyweight); }
+function isTimed(ex) { return !!(ex && ex.unit === 'sec'); }
+/** 该动作能不能靠加铁片渐进（inc = 0 的纯自重动作不能） */
+function canLoad(ex) { return !ex || (ex.inc != null ? ex.inc : 2.5) > 0; }
+function unitOf(ex) { return isTimed(ex) ? '秒' : '次'; }
+
+/** 一组的有效负荷（kg） */
+function loadOf(set, ex, bodyWeight) {
+  const extra = parseFloat(set && set.weight) || 0;
+  if (isBodyweight(ex)) return (parseFloat(bodyWeight) || 0) * (ex.bwFactor || 1) + extra;
+  return extra;
+}
+
+/** 一组的次数 / 秒数 */
+function repsOf(set) { return parseInt(set && set.reps, 10) || 0; }
+
 /** 估算 1RM。次数少用 Brzycki 更准，次数多用 Epley 更稳；RPE 折算储备次数 RIR。 */
 function e1RM(weight, reps, rpe) {
   if (!weight || !reps) return 0;
@@ -868,144 +939,298 @@ function weightForReps(oneRM, reps) {
   return Math.round(w * 2) / 2;
 }
 
-/** 一组的容量负荷 = 重量 × 次数 */
-function setVolume(s) { return (s.weight || 0) * (s.reps || 0); }
+/**
+ * 一组的容量负荷 = 有效负荷 × 次数。
+ * 计时类动作（平板支撑）不计吨位 —— 「35kg × 60 秒 = 2100」会让它凭空压过所有真正的负重动作，
+ * 使吨位趋势失去意义。它仍然照常计入「组数」和肌群容量。
+ */
+function setVolume(s, ex, bodyWeight) {
+  if (isTimed(ex)) return 0;
+  return loadOf(s, ex, bodyWeight) * repsOf(s);
+}
 
 /** 有效组：完成 + 非热身 */
 function workingSets(sets) {
   return (sets || []).filter(s => s.done && !s.warmup && (s.reps || 0) > 0);
 }
 
-function sessionVolume(entry) {
-  return workingSets(entry.sets).reduce((a, s) => a + setVolume(s), 0);
+function sessionVolume(entry, ex, bodyWeight) {
+  return workingSets(entry.sets).reduce((a, s) => a + setVolume(s, ex, bodyWeight), 0);
 }
 
-/** 一次训练里某动作的最佳 e1RM（取所有有效组最大值） */
-function bestE1RM(sets) {
-  return workingSets(sets).reduce((m, s) => Math.max(m, e1RM(s.weight, s.reps, s.rpe)), 0);
+/** 一次训练里某动作的总次数（或总秒数），用于判断「重量没涨但次数在涨」 */
+function totalReps(sets) {
+  return workingSets(sets).reduce((a, s) => a + repsOf(s), 0);
 }
 
-/** 取历史里该动作的最大重量与最大 e1RM */
-function personalBest(history) {
-  let maxW = 0, maxE = 0, maxVol = 0, pbDate = '';
+/** 一次训练里某动作的最佳 e1RM。计时类动作没有 1RM 概念，返回 0。 */
+function bestE1RM(sets, ex, bodyWeight) {
+  if (isTimed(ex)) return 0;
+  return workingSets(sets).reduce((m, s) => Math.max(m, e1RM(loadOf(s, ex, bodyWeight), s.reps, s.rpe)), 0);
+}
+
+/**
+ * 一次训练在该动作上的「成绩分」，用于跨次比较。
+ * 按次数的动作用估算 1RM；按时间的动作用最长一组的秒数。
+ */
+function bestScore(sets, ex, bodyWeight) {
+  if (isTimed(ex)) return workingSets(sets).reduce((m, s) => Math.max(m, repsOf(s)), 0);
+  return bestE1RM(sets, ex, bodyWeight);
+}
+
+/**
+ * 历史最好成绩。
+ * maxWeight —— 最大有效负荷（自重动作 = 体重×系数 + 额外负重），用于 1RM 口径的比较
+ * maxExtra  —— 最大额外负重（自重动作专用，纯自重时为 0）
+ * maxUnit   —— 单组最高次数 / 秒数
+ */
+function personalBest(history, ex, bodyWeight) {
+  let maxW = 0, maxExtra = 0, maxE = 0, maxVol = 0, maxUnit = 0, pbDate = '';
   (history || []).forEach(h => {
     const ws = workingSets(h.sets);
-    ws.forEach(s => { if (s.weight > maxW) maxW = s.weight; });
-    const e = bestE1RM(h.sets);
-    if (e > maxE) { maxE = e; pbDate = h.date; }
-    const v = ws.reduce((a, s) => a + setVolume(s), 0);
+    ws.forEach(s => {
+      const L = loadOf(s, ex, bodyWeight);
+      if (L > maxW) maxW = L;
+      const x = parseFloat(s.weight) || 0;
+      if (x > maxExtra) maxExtra = x;
+      if (repsOf(s) > maxUnit) maxUnit = repsOf(s);
+    });
+    const sc = bestScore(h.sets, ex, bodyWeight);
+    if (sc > maxE) { maxE = sc; pbDate = h.date; }
+    const v = ws.reduce((a, s) => a + setVolume(s, ex, bodyWeight), 0);
     if (v > maxVol) maxVol = v;
   });
-  return { maxWeight: maxW, maxE1RM: Math.round(maxE * 10) / 10, maxVolume: maxVol, pbDate: pbDate };
+  return {
+    maxWeight: Math.round(maxW * 10) / 10,
+    maxExtra: maxExtra,
+    maxE1RM: Math.round(maxE * 10) / 10,
+    maxVolume: Math.round(maxVol),
+    maxUnit: maxUnit,
+    pbDate: pbDate
+  };
 }
 
 /**
- * 停滞检测：比较最近 n 次的 e1RM 趋势。
- * 返回 { stalled: bool, sessions: n, trendPct }
+ * 停滞检测。
+ *
+ * 旧版判据是「最近 3 次估算 1RM 涨幅不到 1% 就算停滞」，这是错的：
+ * 双重渐进里「重量不变、次数往上爬」本来就是方案的一部分，涨幅本来就该是 0，
+ * 结果 App 会对着正常进步的人喊减载。
+ *
+ * 新判据要同时满足三条才算停滞：
+ *   1. 至少 4 次记录（3 次的样本量根本看不出趋势）
+ *   2. 这些记录跨度 ≥ 14 天（练得密的人 4 次可能才 5 天，太早下结论）
+ *   3. 最近一半的最好成绩没超过更早一半，**并且**单次总次数也没有增长
+ *      —— 重量和次数两条路都不动，才是真的卡住了
+ *
+ * @param history 最新在前的 [{date, sets}]
+ * @param ex      动作对象（用于自重折算与计时类判定），可省略
+ * @param bodyWeight 用户体重 kg，自重动作需要，可省略
+ * @returns { stalled, sessions, spanDays, trendPct, reason }
  */
-function detectStall(history, lookback) {
-  const n = lookback || 3;
-  const list = (history || []).slice(0, n).map(h => bestE1RM(h.sets)).filter(v => v > 0);
-  if (list.length < n) return { stalled: false, sessions: list.length, trendPct: 0 };
-  const latest = list[0];
-  const best = Math.max.apply(null, list);
-  const oldest = list[list.length - 1];
-  const trendPct = oldest ? Math.round((latest - oldest) / oldest * 1000) / 10 : 0;
-  // 最近一次没有超过这段时间内的最好成绩，且整体涨幅 < 1% → 判定停滞
-  return { stalled: latest < best * 0.995 || trendPct < 1, sessions: list.length, trendPct: trendPct };
+function detectStall(history, ex, bodyWeight, opts) {
+  opts = opts || {};
+  const minSessions = opts.minSessions || 4;
+  const minDays = opts.minDays == null ? 14 : opts.minDays;
+
+  const list = (history || []).filter(h => workingSets(h.sets).length > 0);
+  const n = list.length;
+
+  if (n < minSessions) {
+    return { stalled: false, sessions: n, spanDays: 0, trendPct: 0,
+             reason: '只有 ' + n + ' 次有效记录，不足 ' + minSessions + ' 次，还看不出趋势' };
+  }
+
+  const newest = list[0], oldest = list[n - 1];
+  const spanDays = (newest.date && oldest.date)
+    ? Math.round((new Date(newest.date.replace(/-/g, '/')) - new Date(oldest.date.replace(/-/g, '/'))) / 86400000)
+    : 0;
+
+  const scores = list.map(h => bestScore(h.sets, ex, bodyWeight));
+  const repsArr = list.map(h => totalReps(h.sets));
+  const trendPct = scores[n - 1] ? Math.round((scores[0] - scores[n - 1]) / scores[n - 1] * 1000) / 10 : 0;
+
+  if (spanDays < minDays) {
+    return { stalled: false, sessions: n, spanDays: spanDays, trendPct: trendPct,
+             reason: '这 ' + n + ' 次只跨了 ' + spanDays + ' 天，不到 2 周，还不能判停滞' };
+  }
+
+  const half = Math.ceil(n / 2);
+  const mx = a => Math.max.apply(null, a);
+  const recentBest = mx(scores.slice(0, half));
+  const earlierBest = mx(scores.slice(half));
+  const recentReps = mx(repsArr.slice(0, half));
+  const earlierReps = mx(repsArr.slice(half));
+
+  const scoreStuck = recentBest <= earlierBest * 1.005;
+  const repsStuck = recentReps <= earlierReps;
+
+  if (!scoreStuck) {
+    return { stalled: false, sessions: n, spanDays: spanDays, trendPct: trendPct,
+             reason: '最近的成绩比更早的好（' + trendPct + '%），还在进步' };
+  }
+  if (!repsStuck) {
+    return { stalled: false, sessions: n, spanDays: spanDays, trendPct: trendPct,
+             reason: '重量没变，但总次数从 ' + earlierReps + ' 涨到了 ' + recentReps + ' —— 这正是双重渐进该有的样子' };
+  }
+  return { stalled: true, sessions: n, spanDays: spanDays, trendPct: trendPct,
+           reason: '最近 ' + half + ' 次的成绩和总次数都没有超过更早的记录，' + spanDays + ' 天没动过' };
 }
 
 /**
- * 核心：给出下一次该动作的训练建议
- * @param exercise 动作对象（含 repRange / inc / type）
- * @param history  historyOf() 的结果，最新在前
- * @param opts     { targetSets }
- * @returns { action, weight, reps, sets, title, reason, deload }
- *   action: 'start' 首次 | 'weight-up' 加重 | 'rep-up' 加次数 | 'hold' 维持 | 'deload' 减载
+ * 核心：给出下一次该动作的训练建议。
+ *
+ * 分支顺序很关键（旧版把减载排在加重之前，导致「连续三次做满上限」反而被劝减重量）：
+ *   1. 没有历史        → 起始试重
+ *   2. 做满上限 + RPE 有余量 + 能加铁片 → 加重      ← 达到加重条件的人永远不会看到减载
+ *   3. 做满上限 + 加不了铁片（纯自重）  → 换更难的变式 / 加时长
+ *   4. 真停滞（4 次 + 2 周 + 双路都没进展） → 减载
+ *   5. 做满上限但 RPE 顶到力竭 → 同重量巩固
+ *   6. 落在区间内      → 加次数 / 加时长
+ *   7. 低于区间下限    → 退一档
+ *
+ * @param opts.bodyWeight 用户体重 kg（自重动作折算有效负荷用）
+ * @param opts.targetSets 目标组数
  */
 function suggestNext(exercise, history, opts) {
   opts = opts || {};
-  const range = exercise.repRange || [8, 12];
-  const inc = exercise.inc != null ? exercise.inc : 2.5;
-  const targetSets = opts.targetSets || (exercise.type === 'compound' ? 4 : 3);
+  const ex = exercise;
+  const bw = opts.bodyWeight || 0;
+  const range = ex.repRange || [8, 12];
+  const inc = ex.inc != null ? ex.inc : 2.5;
+  const timed = isTimed(ex);
+  const bodyw = isBodyweight(ex);
+  const loadable = canLoad(ex);
+  const U = unitOf(ex);
+  const step = timed ? 5 : 1;          // 区间内每次往上加的幅度
+  const bigStep = timed ? 10 : 2;      // 已经做满上限时的加幅
+  const targetSets = opts.targetSets || (ex.type === 'compound' ? 4 : 3);
+
+  // 加重量的说法：自重动作加的是腰带/背心上的负重，不是"总重量"
+  const addLoadText = w => bodyw
+    ? '加 ' + inc + 'kg 负重（腰带或负重背心），共 ' + w + 'kg'
+    : '加到 ' + w + 'kg';
 
   const last = (history || []).map(h => ({ date: h.date, sets: workingSets(h.sets) }))
                               .filter(h => h.sets.length > 0)[0];
 
+  /* ---- 1. 首次 ---- */
   if (!last) {
     return {
-      action: 'start', weight: 0, reps: range[0], sets: targetSets,
+      action: 'start', weight: 0, reps: range[0], sets: targetSets, unit: U,
       title: '首次训练',
-      reason: '还没有该动作的记录。先用能标准完成 ' + range[1] + ' 次的重量做 1 组试重，把它当作起始重量，感觉留 2-3 次储备。'
+      reason: bodyw
+        ? '还没有该动作的记录。先纯自重做 1 组看能标准完成多少' + U + '，把它当作起点，感觉留 2-3 ' + U + '储备。'
+        : '还没有该动作的记录。先用能标准完成 ' + range[1] + ' ' + U + '的重量做 1 组试重，把它当作起始重量，感觉留 2-3 ' + U + '储备。'
     };
   }
 
   const sets = last.sets;
-  const topWeight = Math.max.apply(null, sets.map(s => s.weight));
-  const atTop = sets.filter(s => s.weight >= topWeight - 0.01);
-  const minReps = Math.min.apply(null, atTop.map(s => s.reps));
+  const topWeight = Math.max.apply(null, sets.map(s => parseFloat(s.weight) || 0));
+  const atTop = sets.filter(s => (parseFloat(s.weight) || 0) >= topWeight - 0.01);
+  const minReps = Math.min.apply(null, atTop.map(s => repsOf(s)));
   // 同 advisor.avgRpe：力竭组的 RPE 10 是设计好的，不代表这个重量已经到顶，
   // 算进来会把「可以加重」的判断卡死。
   const avgRpe = (function () {
     const r = atTop.filter(s => s.rpe > 0 && s.type !== 'failure').map(s => s.rpe);
     return r.length ? r.reduce((a, b) => a + b, 0) / r.length : 0;
   })();
+  const rpeHasRoom = (avgRpe === 0 || avgRpe <= 9);
+  const loadNow = bodyw ? (topWeight ? '负重 ' + topWeight + 'kg' : '纯自重') : topWeight + 'kg';
+  const keepText = bodyw && !topWeight ? '保持纯自重' : '保持 ' + loadNow;
 
-  const stall = detectStall(history, 3);
-
-  // 1) 停滞 → 减载重启
-  if (stall.stalled && (history || []).length >= 3) {
-    const dw = Math.round(topWeight * 0.9 / inc) * inc || topWeight * 0.9;
-    return {
-      action: 'deload', deload: true,
-      weight: Math.round(dw * 2) / 2, reps: range[1], sets: targetSets,
-      title: '建议减载',
-      reason: '最近 3 次 ' + exercise.name + ' 的估算 1RM 没有进步（' + stall.trendPct + '%）。降到 ' +
-              (Math.round(dw * 2) / 2) + 'kg 做满 ' + range[1] + ' 次×' + targetSets +
-              ' 组，用 1-2 周重新积累，再按原节奏冲。'
-    };
-  }
-
-  // 2) 所有顶端组都做满区间上限，且不是拼到力竭 → 加重
-  if (minReps >= range[1] && (avgRpe === 0 || avgRpe <= 9)) {
+  /* ---- 2. 做满上限且还有余量 → 加重（优先级最高，绝不会被减载抢走）---- */
+  if (loadable && minReps >= range[1] && rpeHasRoom) {
     const nw = Math.round((topWeight + inc) * 2) / 2;
     return {
-      action: 'weight-up', weight: nw, reps: range[0], sets: targetSets,
-      title: '可以加重',
-      reason: '上次 ' + topWeight + 'kg 每组都做到了 ' + range[1] + ' 次' +
+      action: 'weight-up', weight: nw, reps: range[0], sets: targetSets, unit: U,
+      title: bodyw ? '可以加负重' : '可以加重',
+      reason: '上次 ' + loadNow + ' 每组都做到了 ' + range[1] + ' ' + U +
               (avgRpe ? '（平均 RPE ' + Math.round(avgRpe * 10) / 10 + '，仍有余量）' : '') +
-              '，加到 ' + nw + 'kg，从 ' + range[0] + ' 次重新往上爬。'
+              '，' + addLoadText(nw) + '，从 ' + range[0] + ' ' + U + '重新往上爬。'
     };
   }
 
-  // 3) 顶到力竭但次数已满 → 同重量巩固
+  /* ---- 3. 做满上限但加不了铁片 → 换变式 / 继续加量 ---- */
+  if (!loadable && minReps >= range[1]) {
+    const target = minReps + bigStep;
+    return {
+      action: 'progress-variation', weight: topWeight, reps: target, sets: targetSets, unit: U,
+      title: '该换更难的变式了',
+      reason: '上次已经做满 ' + minReps + ' ' + U + '，这个动作加不了铁片，靠堆量收益越来越低。' +
+              (ex.progressTip ? ex.progressTip : '换一个更难的变式，或者想办法加上负重。') +
+              '暂时不换的话，这次做 ' + target + ' ' + U + '。'
+    };
+  }
+
+  /* ---- 4. 做满上限但顶到力竭 → 巩固 ---- */
   if (minReps >= range[1]) {
     return {
-      action: 'hold', weight: topWeight, reps: range[1], sets: targetSets,
+      action: 'hold', weight: topWeight, reps: range[1], sets: targetSets, unit: U,
       title: '巩固一次',
-      reason: '次数虽然做满了，但上次 RPE 平均 ' + Math.round(avgRpe * 10) / 10 +
-              '（接近力竭）。同重量再做一次，把 RPE 压到 8 左右再加重。'
+      reason: U + '数虽然做满了，但上次 RPE 平均 ' + Math.round(avgRpe * 10) / 10 +
+              '（接近力竭）。同样的' + (bodyw ? '负重' : '重量') + '再做一次，把 RPE 压到 8 左右再加。'
     };
   }
 
-  // 4) 区间内 → 加次数
+  /* ---- 5. 区间内 → 加次数 / 加时长 ---- */
   if (minReps >= range[0]) {
-    const target = Math.min(minReps + 1, range[1]);
+    const target = Math.min(minReps + step, range[1]);
     return {
-      action: 'rep-up', weight: topWeight, reps: target, sets: targetSets,
-      title: '加次数',
-      reason: '保持 ' + topWeight + 'kg，本次目标每组 ' + target + ' 次（上次 ' + minReps +
-              ' 次）。做满 ' + range[1] + ' 次再加重到 ' + (Math.round((topWeight + inc) * 2) / 2) + 'kg。'
+      action: 'rep-up', weight: topWeight, reps: target, sets: targetSets, unit: U,
+      title: timed ? '加时长' : '加次数',
+      reason: keepText + '，本次目标每组 ' + target + ' ' + U + '（上次 ' + minReps + ' ' + U + '）。做满 ' +
+              range[1] + ' ' + U + '再' +
+              (loadable ? (bodyw ? '加 ' + inc + 'kg 负重。' : '加重到 ' + (Math.round((topWeight + inc) * 2) / 2) + 'kg。')
+                        : '换更难的变式。')
     };
   }
 
-  // 5) 掉到区间下限以下 → 重量偏重
-  const dw = Math.round(Math.max(topWeight - inc, inc) * 2) / 2;
+  /* ---- 6. 真停滞 → 减载 ----
+     按要求排在「加次数」之后：只要还落在目标区间内，一律先给加次数，
+     停滞只在「已经掉出区间下限」时才会命中。
+     注意：detectStall 本身照常工作，「数据」页的停滞提示不受影响 ——
+     变的只是单个动作的建议措辞。 */
+  const stall = detectStall(history, ex, bw);
+  if (stall.stalled) {
+    if (loadable && topWeight > 0) {
+      const dw = Math.round(topWeight * 0.9 / inc) * inc || topWeight * 0.9;
+      return {
+        action: 'deload', deload: true,
+        weight: Math.round(dw * 2) / 2, reps: range[1], sets: targetSets, unit: U,
+        title: '建议减载',
+        reason: stall.reason + '。降到 ' + (Math.round(dw * 2) / 2) + 'kg 做满 ' + range[1] + ' ' + U +
+                '×' + targetSets + ' 组，用 1-2 周重新积累，再按原节奏冲。',
+        stallReason: stall.reason
+      };
+    }
+    // 纯自重、没法减铁片 —— 减量而不是减重
+    const dr = Math.max(range[0], Math.round(minReps * 0.85));
+    return {
+      action: 'deload', deload: true,
+      weight: topWeight, reps: dr, sets: targetSets, unit: U,
+      title: '建议减量',
+      reason: stall.reason + '。这个动作加不了铁片，先把每组降到 ' + dr + ' ' + U +
+              '、把动作质量做干净，1-2 周后再往上冲。',
+      stallReason: stall.reason
+    };
+  }
+
+  /* ---- 7. 低于区间下限 → 退一档 ---- */
+  if (loadable && topWeight > 0) {
+    const dw = Math.round(Math.max(topWeight - inc, inc) * 2) / 2;
+    return {
+      action: 'hold', weight: dw, reps: range[0], sets: targetSets, unit: U,
+      title: bodyw ? '负重偏大' : '重量偏重',
+      reason: '上次 ' + loadNow + ' 只做到 ' + minReps + ' ' + U + '，低于目标区间 ' + range[0] + '-' + range[1] +
+              ' ' + U + '。退回 ' + dw + 'kg 把动作质量和' + U + '数做扎实。'
+    };
+  }
   return {
-    action: 'hold', weight: dw, reps: range[0], sets: targetSets,
-    title: '重量偏重',
-    reason: '上次 ' + topWeight + 'kg 只做到 ' + minReps + ' 次，低于目标区间 ' + range[0] + '-' + range[1] +
-            ' 次。退回 ' + dw + 'kg 把动作质量和次数做扎实。'
+    action: 'hold', weight: topWeight, reps: range[0], sets: targetSets, unit: U,
+    title: '先把' + U + '数做扎实',
+    reason: '上次只做到 ' + minReps + ' ' + U + '，低于目标区间 ' + range[0] + '-' + range[1] + ' ' + U +
+            '。这次先稳定做到 ' + range[0] + ' ' + U + '，动作质量优先。'
   };
 }
 
@@ -1035,7 +1260,7 @@ function platePlan(total, barWeight) {
 }
 
 /** 周训练容量（组数 + 吨位），按肌群拆分。次要肌群按 0.5 组计。 */
-function volumeByMuscle(sessions, getExercise) {
+function volumeByMuscle(sessions, getExercise, bodyWeight) {
   const setsBy = {}, tonBy = {};
   (sessions || []).forEach(s => {
     (s.entries || []).forEach(en => {
@@ -1043,7 +1268,7 @@ function volumeByMuscle(sessions, getExercise) {
       if (!ex) return;
       const ws = workingSets(en.sets);
       if (!ws.length) return;
-      const ton = ws.reduce((a, x) => a + setVolume(x), 0);
+      const ton = ws.reduce((a, x) => a + setVolume(x, ex, bodyWeight), 0);
       ex.primary.forEach(m => {
         setsBy[m] = (setsBy[m] || 0) + ws.length;
         tonBy[m] = (tonBy[m] || 0) + ton;
@@ -1058,8 +1283,9 @@ function volumeByMuscle(sessions, getExercise) {
 }
 
 module.exports = {
-  e1RM, weightForReps, setVolume, workingSets, sessionVolume, bestE1RM,
-  personalBest, detectStall, suggestNext, warmupPlan, platePlan, volumeByMuscle
+  e1RM, weightForReps, setVolume, workingSets, sessionVolume, bestE1RM, bestScore, totalReps,
+  personalBest, detectStall, suggestNext, warmupPlan, platePlan, volumeByMuscle,
+  isBodyweight, isTimed, canLoad, unitOf, loadOf, repsOf
 };
 
 return module.exports;})();
@@ -1423,9 +1649,9 @@ const EX = require('./exercises.js');
 
 function ratio(a, b) { return b ? Math.round(a / b * 100) / 100 : 0; }
 
-/** 肌群周容量诊断 */
-function volumeAudit(weekSessions) {
-  const v = P.volumeByMuscle(weekSessions, EX.getExercise);
+/** 肌群容量诊断（传入哪段时间的 session 由调用方决定，见 analyze 的滚动 7 天窗口） */
+function volumeAudit(weekSessions, bodyWeight) {
+  const v = P.volumeByMuscle(weekSessions, EX.getExercise, bodyWeight);
   const rows = [];
   Object.keys(EX.VOLUME_LANDMARKS).forEach(m => {
     const lm = EX.VOLUME_LANDMARKS[m];
@@ -1477,8 +1703,8 @@ function patternAudit(weekSessions) {
   return c;
 }
 
-/** 找出正在停滞的动作 */
-function stallAudit(allSessions) {
+/** 找出正在停滞的动作。判据见 progression.detectStall —— 已收紧到 4 次 + 2 周 + 双路无进展 */
+function stallAudit(allSessions, bodyWeight) {
   const byEx = {};
   (allSessions || []).forEach(s => {
     (s.entries || []).forEach(en => {
@@ -1489,12 +1715,16 @@ function stallAudit(allSessions) {
   });
   const out = [];
   Object.keys(byEx).forEach(id => {
-    const hist = byEx[id];
-    if (hist.length < 3) return;
-    const st = P.detectStall(hist, 3);
     const ex = EX.getExercise(id);
-    if (st.stalled && ex) {
-      out.push({ id: id, name: ex.name, trendPct: st.trendPct, e1rm: P.bestE1RM(hist[0].sets), sessions: hist.length });
+    if (!ex) return;
+    const hist = byEx[id];
+    const st = P.detectStall(hist, ex, bodyWeight);
+    if (st.stalled) {
+      out.push({
+        id: id, name: ex.name, trendPct: st.trendPct,
+        e1rm: Math.round(P.bestScore(hist[0].sets, ex, bodyWeight) * 10) / 10,
+        unit: P.unitOf(ex), sessions: hist.length, spanDays: st.spanDays, reason: st.reason
+      });
     }
   });
   return out.sort((a, b) => a.trendPct - b.trendPct);
@@ -1519,31 +1749,64 @@ function avgRpe(sessions) {
 
 /**
  * 主入口
- * @param ctx { weekSessions, prevWeekSessions, allSessions, schedule, profile, bodyLog }
+ *
+ * 关于时间窗口 —— 这里有两套口径，别混：
+ *  · **滚动 7 天**（今天往前数 7 天）：用于肌群容量诊断。
+ *    容量基准 MEV/MAV/MRV 本来就是「每周」的量，拿「自然周至今」去比会导致周一必然报红 ——
+ *    周一只练了胸，背和腿当然是 0 组，但那不是问题，只是这周才刚开始。
+ *  · **自然周**（周一至今）：用于「本周计划完成度」和「近 8 周吨位趋势」，这两处必须对齐日历。
+ *
+ * @param ctx { weekSessions, prevWeekSessions, allSessions, rollingSessions, schedule, profile, bodyLog, now }
  */
 function analyze(ctx) {
   const week = ctx.weekSessions || [];
   const prev = ctx.prevWeekSessions || [];
   const all = ctx.allSessions || [];
   const profile = ctx.profile || {};
+  const bw = parseFloat(profile.weight) || 0;
+  const now = ctx.now || new Date();
+  const isoDay = (function () { const d = now.getDay(); return d === 0 ? 7 : d; })();
+
+  // 滚动 7 天窗口：调用方没给就自己算
+  const rolling = ctx.rollingSessions || (function () {
+    const from = new Date(now.getTime() - 6 * 86400000);
+    const key = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const lo = key(from), hi = key(now);
+    return all.filter(s => s.date >= lo && s.date <= hi);
+  })();
+
+  // 周一到周六，滚动窗口里必然混着上周的尾巴，容量结论没有那么硬 —— 最高只报 warn。
+  // 只有周日（一个完整周期真的走完了）才允许 critical。
+  const allowCritical = isoDay === 7;
+  const lv = level => (level === 'critical' && !allowCritical) ? 'warn' : level;
+
   const tips = [];
-  const add = (level, tag, title, text) => tips.push({ level: level, tag: tag, title: title, text: text });
+  const add = (level, tag, title, text) => tips.push({ level: lv(level), tag: tag, title: title, text: text });
 
   /* ---- 0. 数据量不足 ---- */
   if (all.length === 0) {
     add('info', '开始', '先练起来', '还没有任何训练记录。到「计划」页选一个模板套用到周计划，然后回训练页点「开始训练」，记满 2 周之后这里就会给出针对你的容量、频率和渐进建议。');
-    return { tips: tips, volume: volumeAudit(week), freq: {}, pattern: patternAudit(week), stalls: [], score: 0 };
+    return { tips: tips, volume: volumeAudit(rolling, bw), freq: {}, pattern: patternAudit(rolling), stalls: [], score: 0, window: 'rolling7' };
   }
 
-  /* ---- 1. 训练频率与一致性 ---- */
+  /* ---- 1. 训练频率与一致性（按已经过去的天数折算，周一完成 1/3 不算落后）---- */
   const planned = Object.values((ctx.schedule || {}).days || {}).filter(Boolean).length;
   const actual = week.length;
-  if (planned > 0 && actual < planned - 1) {
-    add('warn', '一致性', '本周训练次数没跟上计划',
-      '计划 ' + planned + ' 练，本周实际完成 ' + actual + ' 练。长期做不满就说明计划排太满了 —— 与其每周欠 2 练，不如直接把计划改成 ' +
-      Math.max(actual, 3) + ' 天，做得到的计划才有渐进可言。');
-  } else if (planned > 0 && actual >= planned) {
-    add('ok', '一致性', '本周计划完成', '计划 ' + planned + ' 练，实际完成 ' + actual + ' 练。执行率是所有变量里最重要的一个，保持住。');
+  if (planned > 0) {
+    const doneRate = actual / planned;
+    const timeRate = isoDay / 7;
+    if (actual >= planned) {
+      add('ok', '一致性', '本周计划完成', '计划 ' + planned + ' 练，实际完成 ' + actual + ' 练。执行率是所有变量里最重要的一个，保持住。');
+    } else if (doneRate < timeRate - 0.25) {
+      // 落后进度四分之一以上才提醒，避免周中正常节奏被当成掉队
+      const shouldBy = Math.floor(planned * timeRate);
+      add('warn', '一致性', '训练进度落后于计划',
+        '计划每周 ' + planned + ' 练，到' + ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'][isoDay] +
+        '正常应该完成 ' + shouldBy + ' 练左右，实际 ' + actual + ' 练。' +
+        '如果每周都欠，说明计划排太满了 —— 与其长期欠账，不如直接把计划改成 ' + Math.max(actual, 3) + ' 天，做得到的计划才有渐进可言。');
+    } else if (isoDay >= 6 && actual >= Math.max(1, planned - 1)) {
+      add('ok', '一致性', '本周基本按计划走完', '计划 ' + planned + ' 练，完成 ' + actual + ' 练。');
+    }
   }
 
   // 距上次训练间隔
@@ -1555,45 +1818,45 @@ function analyze(ctx) {
     }
   }
 
-  /* ---- 2. 容量诊断 ---- */
-  const vol = volumeAudit(week);
-  const freq = frequencyAudit(week);
+  /* ---- 2. 容量诊断（滚动 7 天）---- */
+  const vol = volumeAudit(rolling, bw);
+  const freq = frequencyAudit(rolling);
   const lows = vol.filter(r => (r.status === 'low' || r.status === 'none') && r.mev > 0);
   const highs = vol.filter(r => r.status === 'high');
 
   if (lows.length) {
     const names = lows.slice(0, 3).map(r => r.name + '(' + r.sets + '/' + r.mev + '组)').join('、');
-    add('critical', '容量', '有肌群周容量低于最小有效量',
-      names + ' 本周的组数没达到能产生增长的下限。给这些肌群每周补 ' +
+    add('critical', '容量', '有肌群近 7 天容量低于最小有效量',
+      names + ' 最近 7 天的组数没达到能产生增长的下限。给这些肌群每周补 ' +
       Math.max(2, Math.round(lows[0].mev - lows[0].sets)) + ' 组左右，可以直接加在现有训练日的末尾，不必单开一天。');
   }
   if (highs.length) {
     add('warn', '容量', '有肌群超过最大可恢复量',
       highs.map(r => r.name + '(' + r.sets + '组，上限 ' + r.mrv + ')').join('、') +
-      ' 已经超过一周能恢复的量。超量的部分不会变成额外增长，只会拖慢其他肌群的恢复。砍掉最没感觉的那 2-3 组。');
+      ' 已经超过一周能恢复的量（按最近 7 天统计）。超量的部分不会变成额外增长，只会拖慢其他肌群的恢复。砍掉最没感觉的那 2-3 组。');
   }
 
   // 频率
   const under = Object.keys(freq).filter(m => freq[m] === 1 && (EX.VOLUME_LANDMARKS[m] || {}).mev >= 8);
-  if (under.length >= 3 && week.length >= 3) {
+  if (under.length >= 3 && rolling.length >= 3) {
     add('info', '频率', '多数肌群每周只练 1 次',
-      '同样的周容量拆成 2 次练，蛋白质合成的窗口能开两回，增长通常更好。' +
+      '同样的容量拆成 2 次练，蛋白质合成的窗口能开两回，增长通常更好。' +
       under.slice(0, 3).map(m => EX.MUSCLES[m].name).join('、') +
       ' 都是每周 1 次。考虑把五分化换成上下肢分化或 PPL 跑两轮。');
   }
 
-  /* ---- 3. 动作模式平衡 ---- */
-  const pat = patternAudit(week);
+  /* ---- 3. 动作模式平衡（滚动 7 天）---- */
+  const pat = patternAudit(rolling);
   if (pat.push >= 6 && pat.pull > 0) {
     const r = ratio(pat.push, pat.pull);
     if (r > 1.3) {
       add('warn', '平衡', '推的组数明显多于拉',
-        '本周推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组（' + r + ':1）。推多拉少会让肩前引、含胸，久了容易肩峰撞击。' +
+        '最近 7 天推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组（' + r + ':1）。推多拉少会让肩前引、含胸，久了容易肩峰撞击。' +
         '把拉的组数补到至少和推持平，面拉和反向飞鸟是补起来最省力的。');
     } else if (r < 0.8) {
-      add('info', '平衡', '拉的组数多于推', '本周推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组。这个方向问题不大，姿态上反而更安全，但胸和三角前束的容量记得别掉到 MEV 以下。');
+      add('info', '平衡', '拉的组数多于推', '最近 7 天推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组。这个方向问题不大，姿态上反而更安全，但胸和三角前束的容量记得别掉到 MEV 以下。');
     } else {
-      add('ok', '平衡', '推拉比例健康', '本周推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组，比例 ' + r + ':1，接近理想的 1:1。');
+      add('ok', '平衡', '推拉比例健康', '最近 7 天推 ' + pat.push + ' 组、拉 ' + pat.pull + ' 组，比例 ' + r + ':1，接近理想的 1:1。');
     }
   }
   if (pat.squat + pat.hinge > 0 && pat.hinge < pat.squat * 0.4 && pat.squat >= 6) {
@@ -1603,33 +1866,34 @@ function analyze(ctx) {
   }
 
   /* ---- 4. 强度 / RPE ---- */
-  const rpe = avgRpe(week);
+  const rpe = avgRpe(rolling);
   if (rpe > 0) {
     if (rpe < 7) {
       add('warn', '强度', '训练强度偏低',
-        '本周平均 RPE ' + rpe + '，意味着每组还剩 3 次以上的储备。离力竭太远的组对增长贡献很小，把主要动作的 RPE 推到 8-9（剩 1-2 次）。');
+        '最近 7 天平均 RPE ' + rpe + '，意味着每组还剩 3 次以上的储备。离力竭太远的组对增长贡献很小，把主要动作的 RPE 推到 8-9（剩 1-2 次）。');
     } else if (rpe > 9.3) {
       add('warn', '强度', '几乎每组都在拼力竭',
-        '本周平均 RPE ' + rpe + '。长期贴着力竭练，疲劳积累远快于增长，也最容易受伤。复合动作留 1-2 次储备（RPE 8-9），把力竭留给最后一组孤立动作。');
+        '最近 7 天平均 RPE ' + rpe + '。长期贴着力竭练，疲劳积累远快于增长，也最容易受伤。复合动作留 1-2 次储备（RPE 8-9），把力竭留给最后一组孤立动作。');
     } else {
-      add('ok', '强度', '强度控制得当', '本周平均 RPE ' + rpe + '，落在 7-9 的有效区间。');
+      add('ok', '强度', '强度控制得当', '最近 7 天平均 RPE ' + rpe + '，落在 7-9 的有效区间。');
     }
   }
 
   /* ---- 5. 停滞 ---- */
-  const stalls = stallAudit(all);
+  const stalls = stallAudit(all, bw);
   if (stalls.length) {
     const s0 = stalls[0];
-    add('critical', '停滞', stalls.length + ' 个动作出现停滞',
-      s0.name + ' 最近 3 次的估算 1RM 变化 ' + s0.trendPct + '%' +
-      (stalls.length > 1 ? '，另外还有 ' + stalls.slice(1, 3).map(x => x.name).join('、') : '') +
-      '。停滞的标准处理是先减载：降到当前重量的 90% 做满次数，1-2 周后再冲。如果减载后还是不动，问题多半在睡眠、热量或该动作的容量上。');
+    // 停滞是训练里的常态，不是急症 —— 用 warn 而不是 critical
+    add('warn', '停滞', stalls.length + ' 个动作出现停滞',
+      s0.name + '：' + s0.reason +
+      (stalls.length > 1 ? '；另外还有 ' + stalls.slice(1, 3).map(x => x.name).join('、') : '') +
+      '。标准处理是先减载：降到当前重量的 90% 做满' + s0.unit + '数，1-2 周后再冲。如果减载后还是不动，问题多半在睡眠、热量或该动作的容量上。');
   } else if (all.length >= 6) {
     add('ok', '进步', '主要动作都在往上走', '最近几次训练里没有检测到停滞的动作，当前的渐进节奏是有效的，不用改。');
   }
 
   /* ---- 6. 训练时长 ---- */
-  const durations = week.filter(s => s.endTime && s.startTime).map(s => (s.endTime - s.startTime) / 60000);
+  const durations = rolling.filter(s => s.endTime && s.startTime).map(s => (s.endTime - s.startTime) / 60000);
   if (durations.length >= 2) {
     const avgDur = Math.round(durations.reduce((a, b) => a + b, 0) / durations.length);
     if (avgDur > 100) {
@@ -1696,10 +1960,20 @@ function analyze(ctx) {
   tips.sort((a, b) => order[a.level] - order[b.level]);
 
   let score = 100;
-  tips.forEach(t => { if (t.level === 'critical') score -= 18; else if (t.level === 'warn') score -= 9; else if (t.level === 'info') score -= 3; });
+  tips.forEach(t => {
+    if (t.level === 'critical') score -= 18;
+    else if (t.level === 'warn') score -= (allowCritical ? 9 : 5);  // 周内的 warn 多半是「周期还没走完」，别扣太狠
+    else if (t.level === 'info') score -= 3;
+    else if (t.level === 'ok') score += 2;                          // 做对的事也该加分
+  });
   score = Math.max(20, Math.min(100, score));
 
-  return { tips: tips, volume: vol, freq: freq, pattern: pat, stalls: stalls, score: score, avgRpe: rpe };
+  return {
+    tips: tips, volume: vol, freq: freq, pattern: pat, stalls: stalls,
+    score: score, avgRpe: rpe,
+    window: 'rolling7', allowCritical: allowCritical, isoDay: isoDay,
+    rollingCount: rolling.length, weekCount: week.length
+  };
 }
 
 module.exports = { analyze, volumeAudit, frequencyAudit, patternAudit, stallAudit, avgRpe };
@@ -2088,6 +2362,22 @@ const ADV   = require('./advisor.js');
 const DB    = require('./storage.js');
 
 const esc = util.esc;
+
+/* 自重动作要按「体重 × 系数 + 额外负重」折算有效负荷。
+   progression 是纯函数模块，体重必须从这里读出来再传进去。 */
+const BW = () => parseFloat(DB.getProfile().weight) || 0;
+const exOf = id => EX.getExercise(id);
+/** 一次训练的总吨位（逐个动作按各自类型折算） */
+const sessionTon = (s, bw) => (s.entries || []).reduce(
+  (a, e) => a + P.sessionVolume(e, exOf(e.exerciseId), bw), 0);
+/** 一组的显示文案：自重 / 负重 / 重量，秒 / 次 */
+function setText(st, ex) {
+  const u = EX.unitName(ex);
+  const w = parseFloat(st.weight) || 0;
+  if (ex && ex.bodyweight) return (w ? '+' + w + 'kg' : '自重') + '×' + (st.reps || 0) + u;
+  if (ex && ex.unit === 'sec') return (st.reps || 0) + u;
+  return (st.weight === '' || st.weight == null ? 0 : st.weight) + '×' + (st.reps || 0) + u;
+}
 const $  = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
 
@@ -2476,7 +2766,8 @@ VIEWS.home = {
     const ws = util.dateKey(util.weekStart(now));
     const week = sessions.filter(s => s.date >= ws);
     let ton = 0, sets = 0;
-    week.forEach(s => (s.entries || []).forEach(e => { ton += P.sessionVolume(e); sets += P.workingSets(e.sets).length; }));
+    const bw = BW();
+    week.forEach(s => { ton += sessionTon(s, bw); (s.entries || []).forEach(e => { sets += P.workingSets(e.sets).length; }); });
     const planned = Object.values(sc.days || {}).filter(Boolean).length;
 
     out += '<div class="sec">本周</div><div class="card"><div class="statrow">' +
@@ -2492,7 +2783,8 @@ VIEWS.home = {
     if (sessions.length) {
       out += '<div class="card">' + sessions.slice(0, 5).map(s => {
         let v = 0, n = 0;
-        (s.entries || []).forEach(e => { v += P.sessionVolume(e); n += P.workingSets(e.sets).length; });
+        v = sessionTon(s, bw);
+        (s.entries || []).forEach(e => { n += P.workingSets(e.sets).length; });
         return '<div class="li tap" data-act="session" data-id="' + esc(s.id) + '"><div class="grow">' +
           '<div class="row g8"><span class="h3">' + esc(s.name || '训练') + '</span>' +
           '<span class="tag">' + (s.date === today ? '今天' : s.date.slice(5).replace('-', '/')) + '</span></div>' +
@@ -2519,7 +2811,7 @@ VIEWS.home = {
 function buildEntry(exerciseId, setCount) {
   const ex = EX.getExercise(exerciseId);
   if (!ex) return null;
-  const sug = P.suggestNext(ex, DB.historyOf(exerciseId, 6), { targetSets: setCount });
+  const sug = P.suggestNext(ex, DB.historyOf(exerciseId, 6), { targetSets: setCount, bodyWeight: BW() });
   const n = setCount || sug.sets;
   const sets = [];
   for (let i = 0; i < n; i++) sets.push({ weight: sug.weight || '', reps: sug.reps || '', rpe: 0, done: false, warmup: false });
@@ -2538,6 +2830,7 @@ VIEWS.workout = {
   headAct: () => '<button data-act="rename">改名</button>',
   render(p) {
     const s = p.s;
+    const bw = BW();
     const isEdit = !!p.isEdit;
     const ss = supersetInfo(s.entries || []);
     let totalSets = 0, totalTon = 0;
@@ -2545,11 +2838,11 @@ VIEWS.workout = {
       const ex = EX.getExercise(en.exerciseId);
       if (!ex) return '';
       const hist = DB.historyOf(en.exerciseId, 6);
-      const sug = P.suggestNext(ex, hist);
+      const sug = P.suggestNext(ex, hist, { bodyWeight: bw });
       const done = P.workingSets(en.sets);
-      const ton = done.reduce((a, x) => a + P.setVolume(x), 0);
+      const ton = done.reduce((a, x) => a + P.setVolume(x, ex, bw), 0);
       totalSets += done.length; totalTon += ton;
-      const pb = P.personalBest(hist);
+      const pb = P.personalBest(hist, ex, bw);
       const open = p.open === i;
 
       return '<div class="card' + (ss[i] ? ' ss' : '') + '" style="padding:13px 11px">' +
@@ -2567,10 +2860,12 @@ VIEWS.workout = {
             '<span class="tiny accent">套用 ›</span></div>' +
             '<p>' + esc(sug.reason) + '</p></div>' +
 
-          (hist[0] ? '<div class="tiny">上次　' + esc(hist[0].date.slice(5).replace('-', '/') + ' · ' + hist[0].sets.map(x => x.weight + '×' + x.reps).join('  ')) + '</div>' : '') +
-          (pb.maxWeight ? '<div class="tiny">PB ' + pb.maxWeight + 'kg · 估算1RM ' + pb.maxE1RM + 'kg</div>' : '')) +
+          (hist[0] ? '<div class="tiny">上次　' + esc(hist[0].date.slice(5).replace('-', '/') + ' · ' +
+              hist[0].sets.map(x => setText(x, ex)).join('  ')) + '</div>' : '') +
+          (pbText(pb, ex) ? '<div class="tiny">' + esc(pbText(pb, ex)) + '</div>' : '')) +
 
-        '<div class="sethead"><span>组</span><span>重量kg</span><span>次数</span><span>RPE</span><span></span><span></span><span></span></div>' +
+        '<div class="sethead"><span>组</span><span>' + EX.loadLabel(ex) + '</span><span>' +
+          (ex.unit === 'sec' ? '秒数' : '次数') + '</span><span>RPE</span><span></span><span></span><span></span></div>' +
         '<div class="sets" id="sets-' + i + '">' + setsHTML(en, i) + '</div>' +
 
         '<div class="row g6 mt12">' +
@@ -2673,7 +2968,9 @@ function trimSuperset(entries) {
 }
 
 function summaryText(ex, doneCount, ton) {
-  return '目标 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' 次 · 已完成 ' + doneCount + ' 组 · ' + ton + ' kg';
+  const u = EX.unitName(ex);
+  return '目标 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' ' + u + ' · 已完成 ' + doneCount + ' 组' +
+    (ex.unit === 'sec' ? '' : ' · ' + ton + ' kg');
 }
 
 /* 组的标记：warmup 保持原来的布尔字段（老数据直接可读），
@@ -2689,10 +2986,11 @@ function setRowCls(st) {
     (st.type === 'drop' ? ' drop' : '') + (st.type === 'failure' ? ' fail' : '');
 }
 
-function setRowHTML(st, i, j) {
+function setRowHTML(st, i, j, ex) {
+  const ph = EX.loadPlaceholder(ex);
   return '<div class="setrow' + setRowCls(st) + '" data-row="' + i + '-' + j + '">' +
     '<span class="setno" data-act="setType" data-i="' + i + '" data-j="' + j + '">' + setNoText(st, j) + '</span>' +
-    '<input class="setin" inputmode="decimal" value="' + esc(st.weight) + '" placeholder="—" data-in="w" data-i="' + i + '" data-j="' + j + '">' +
+    '<input class="setin" inputmode="decimal" value="' + esc(st.weight) + '" placeholder="' + esc(ph) + '" data-in="w" data-i="' + i + '" data-j="' + j + '">' +
     '<input class="setin" inputmode="numeric" value="' + esc(st.reps) + '" placeholder="—" data-in="r" data-i="' + i + '" data-j="' + j + '">' +
     '<select class="rpe" data-in="rpe" data-i="' + i + '" data-j="' + j + '">' +
       RPE_OPTS.map(v => '<option value="' + v + '"' + (st.rpe === v ? ' selected' : '') + '>' + (v ? v : '—') + '</option>').join('') +
@@ -2703,7 +3001,22 @@ function setRowHTML(st, i, j) {
   '</div>';
 }
 
-function setsHTML(en, i) { return en.sets.map((st, j) => setRowHTML(st, i, j)).join(''); }
+function setsHTML(en, i) {
+  const ex = exOf(en.exerciseId);
+  return en.sets.map((st, j) => setRowHTML(st, i, j, ex)).join('');
+}
+
+/** PB 那行小字：自重动作要分清「额外负重」和「有效负荷」 */
+function pbText(pb, ex) {
+  if (!pb || !pb.maxUnit) return '';
+  const u = EX.unitName(ex);
+  if (ex && ex.unit === 'sec') return 'PB ' + pb.maxUnit + u;
+  if (ex && ex.bodyweight) {
+    return 'PB ' + (pb.maxExtra ? '负重 ' + pb.maxExtra + 'kg' : '纯自重') +
+      ' × ' + pb.maxUnit + u + ' · 有效负荷 ' + pb.maxWeight + 'kg · 估算1RM ' + pb.maxE1RM + 'kg';
+  }
+  return pb.maxWeight ? 'PB ' + pb.maxWeight + 'kg · 估算1RM ' + pb.maxE1RM + 'kg' : '';
+}
 
 /**
  * 按指定口径统计组数与吨位。
@@ -2713,11 +3026,15 @@ function setsHTML(en, i) { return en.sets.map((st, j) => setRowHTML(st, i, j)).j
  */
 function woTotalsIf(s, includeUnticked) {
   let sets = 0, ton = 0;
-  (s.entries || []).forEach(en => (en.sets || []).forEach(x => {
-    if (x.warmup || !(x.reps > 0)) return;
-    if (!x.done && !includeUnticked) return;
-    sets++; ton += (parseFloat(x.weight) || 0) * (parseInt(x.reps, 10) || 0);
-  }));
+  const bw = BW();
+  (s.entries || []).forEach(en => {
+    const ex = exOf(en.exerciseId);
+    (en.sets || []).forEach(x => {
+      if (x.warmup || !(x.reps > 0)) return;
+      if (!x.done && !includeUnticked) return;
+      sets++; ton += P.setVolume(x, ex, bw);
+    });
+  });
   return { sets: sets, ton: Math.round(ton) };
 }
 
@@ -2733,9 +3050,11 @@ function woUnticked(s) {
 /** 重算总量并写回 p，返回每个动作的 {n, ton} */
 function woRecalc(p) {
   let sets = 0, ton = 0;
+  const bw = BW();
   const per = (p.s.entries || []).map(en => {
+    const ex = exOf(en.exerciseId);
     const ws = P.workingSets(en.sets);
-    const t = ws.reduce((a, x) => a + P.setVolume(x), 0);
+    const t = ws.reduce((a, x) => a + P.setVolume(x, ex, bw), 0);
     sets += ws.length; ton += t;
     return { n: ws.length, ton: Math.round(t) };
   });
@@ -2899,8 +3218,8 @@ VIEWS.picker = {
     // 智能推荐
     let recHTML = '';
     if (!p.kw) {
-      const ws = util.dateKey(util.weekStart(new Date()));
-      const vol = ADV.volumeAudit(DB.getSessions().filter(s => s.date >= ws));
+      const ws = util.dateKey(util.addDays(new Date(), -6));   // 与「数据」页一致：滚动 7 天
+      const vol = ADV.volumeAudit(DB.getSessions().filter(s => s.date >= ws), BW());
       const gaps = vol.filter(r => r.mev > 0 && (r.status === 'none' || r.status === 'low'))
                       .sort((a, b) => (a.sets / a.mev) - (b.sets / b.mev)).slice(0, 4);
       const picked = [], seen = {};
@@ -2966,14 +3285,17 @@ VIEWS.detail = {
   render(p) {
     const ex = EX.getExercise(p.id);
     if (!ex) return '<div class="empty">动作不存在</div>';
+    const bw = BW();
     const hist = DB.historyOf(p.id, 20);
-    const pb = P.personalBest(hist);
-    const sug = P.suggestNext(ex, hist);
+    const pb = P.personalBest(hist, ex, bw);
+    const sug = P.suggestNext(ex, hist, { bodyWeight: bw });
+    const U = EX.unitName(ex);
+    const timed = ex.unit === 'sec';
     const series = hist.slice().reverse().map(h => ({
       date: h.date.slice(5).replace('-', '/'),
-      e1rm: Math.round(P.bestE1RM(h.sets) * 10) / 10,
-      volume: Math.round(h.sets.reduce((a, s) => a + P.setVolume(s), 0)),
-      setsText: h.sets.map(s => s.weight + '×' + s.reps).join('  ')
+      e1rm: Math.round(P.bestScore(h.sets, ex, bw) * 10) / 10,
+      volume: Math.round(h.sets.reduce((a, s) => a + P.setVolume(s, ex, bw), 0)),
+      setsText: h.sets.map(s => setText(s, ex)).join('  ')
     }));
     const vals = series.map(s => s.e1rm).filter(v => v > 0);
     const lo = vals.length ? Math.min.apply(null, vals) : 0;
@@ -2985,14 +3307,19 @@ VIEWS.detail = {
       '<div class="h1">' + esc(ex.name) + '</div>' +
       '<div class="row g6 mt8 wrap"><span class="tag">' + esc((EX.EQUIPS.find(q => q.key === ex.equip) || {}).name) + '</span>' +
       '<span class="tag' + (ex.type === 'compound' ? ' a' : '') + '">' + (ex.type === 'compound' ? '复合动作' : '孤立动作') + '</span>' +
-      '<span class="tag">建议 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' 次</span></div></div>' +
+      '<span class="tag">建议 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' ' + U + '</span></div></div>' +
       '<span class="fav" style="font-size:24px" data-act="dtFav" data-id="' + esc(p.id) + '">' + (isFav ? '★' : '☆') + '</span></div>';
 
     out += '<div class="card">' +
       '<div class="li"><span class="muted">主要肌群</span><span>' + esc(ex.primary.map(m => EX.MUSCLES[m].name).join('、')) + '</span></div>' +
       (ex.secondary.length ? '<div class="li"><span class="muted">协同肌群</span><span>' + esc(ex.secondary.map(m => EX.MUSCLES[m].name).join('、')) + '</span></div>' : '') +
-      '<div class="li"><span class="muted">建议加重步进</span><span class="mono">' + ex.inc + ' kg</span></div>' +
-      '<div class="tips mt12">' + esc(ex.tips) + '</div></div>';
+      (ex.inc > 0
+        ? '<div class="li"><span class="muted">' + (ex.bodyweight ? '建议加负重步进' : '建议加重步进') + '</span><span class="mono">' + ex.inc + ' kg</span></div>'
+        : '<div class="li"><span class="muted">渐进方式</span><span>加' + U + '数 / 换更难的变式</span></div>') +
+      (ex.bodyweight ? '<div class="li"><span class="muted">自重折算</span><span class="mono">体重 × ' + ex.bwFactor +
+        ' = ' + Math.round(bw * ex.bwFactor * 10) / 10 + ' kg</span></div>' : '') +
+      '<div class="tips mt12">' + esc(ex.tips) + '</div>' +
+      (ex.progressTip ? '<div class="tips mt8">' + esc(ex.progressTip) + '</div>' : '') + '</div>';
 
     let plate = '';
     if (['barbell', 'smith'].indexOf(ex.equip) >= 0 && sug.weight) {
@@ -3001,22 +3328,37 @@ VIEWS.detail = {
     }
     out += '<div class="card ' + (sug.action === 'deload' ? 'sugw' : 'hl') + '">' +
       '<span class="tag ' + (sug.action === 'deload' ? 'w' : 'a') + '">下次建议 · ' + esc(sug.title) + '</span>' +
-      (sug.weight ? '<div class="h1 mono mt8">' + sug.weight + ' kg × ' + sug.reps + ' × ' + sug.sets + ' 组</div>' : '') +
+      '<div class="h1 mono mt8">' +
+        (ex.bodyweight ? (sug.weight ? '负重 ' + sug.weight + 'kg' : '纯自重') : (sug.weight ? sug.weight + ' kg' : '')) +
+        (sug.weight || ex.bodyweight ? ' × ' : '') + sug.reps + U + ' × ' + sug.sets + ' 组</div>' +
       '<div class="sub mt8">' + esc(sug.reason) + '</div>' +
       (plate ? '<div class="tiny mt8">' + plate + '</div>' : '') + '</div>';
 
-    if (pb.maxWeight) out += '<div class="card"><div class="statrow">' +
-      '<div class="stat"><b class="accent">' + pb.maxWeight + '</b><div class="tiny mt4">最大重量 kg</div></div>' +
-      '<div class="stat"><b>' + pb.maxE1RM + '</b><div class="tiny mt4">估算 1RM kg</div></div>' +
-      '<div class="stat"><b>' + pb.maxVolume + '</b><div class="tiny mt4">单次最高吨位</div></div>' +
+    if (pb.maxUnit) out += '<div class="card"><div class="statrow">' +
+      (timed
+        ? '<div class="stat"><b class="accent">' + pb.maxUnit + '</b><div class="tiny mt4">最长一组 秒</div></div>' +
+          '<div class="stat"><b>' + (pb.maxExtra || 0) + '</b><div class="tiny mt4">最大负重 kg</div></div>' +
+          '<div class="stat"><b>' + Math.round(bw * (ex.bwFactor || 0) * 10) / 10 + '</b><div class="tiny mt4">自重折算 kg</div></div>'
+        : ex.bodyweight
+          ? '<div class="stat"><b class="accent">' + (pb.maxExtra || 0) + '</b><div class="tiny mt4">最大负重 kg</div></div>' +
+            '<div class="stat"><b>' + pb.maxWeight + '</b><div class="tiny mt4">有效负荷 kg</div></div>' +
+            '<div class="stat"><b>' + pb.maxE1RM + '</b><div class="tiny mt4">估算 1RM kg</div></div>'
+          : '<div class="stat"><b class="accent">' + pb.maxWeight + '</b><div class="tiny mt4">最大重量 kg</div></div>' +
+            '<div class="stat"><b>' + pb.maxE1RM + '</b><div class="tiny mt4">估算 1RM kg</div></div>' +
+            '<div class="stat"><b>' + pb.maxVolume + '</b><div class="tiny mt4">单次最高吨位</div></div>') +
       '</div><div class="tiny mt12">纪录日期 ' + esc(pb.pbDate) + '</div></div>';
 
     const chart = series.slice(-10);
-    if (chart.length > 1) out += '<div class="sec">估算 1RM 走势</div><div class="card"><div class="chart">' +
+    if (chart.length > 1) out += '<div class="sec">' + (timed ? '最长时长走势' : '估算 1RM 走势') + '</div><div class="card"><div class="chart">' +
       chart.map(s => '<div class="c"><span class="v">' + s.e1rm + '</span>' +
         '<div class="s" style="height:' + (s.e1rm > 0 ? Math.round((s.e1rm - lo) / span * 65) + 25 : 3) + '%"></div>' +
         '<span class="l">' + s.date + '</span></div>').join('') +
-      '</div><div class="tiny mt12">估算 1RM 由重量、次数和 RPE 换算而来，比单看重量更能反映真实进步 —— 60kg×10 比 70kg×5 其实更强。</div></div>';
+      '</div><div class="tiny mt12">' + (timed
+        ? '按每次训练里最长的一组计。'
+        : (ex.bodyweight
+            ? '自重动作按「体重 × ' + ex.bwFactor + ' + 额外负重」折算有效负荷后再估算 1RM，所以纯自重也能看出进步。'
+            : '估算 1RM 由重量、次数和 RPE 换算而来，比单看重量更能反映真实进步 —— 60kg×10 比 70kg×5 其实更强。')) +
+      '</div></div>';
 
     if (series.length) {
       out += '<div class="sec">训练记录</div><div class="card">' + series.slice().reverse().map(s =>
@@ -3111,13 +3453,17 @@ VIEWS.stats = {
     const week = all.filter(s => s.date >= wsK);
     const prev = all.filter(s => s.date >= util.dateKey(util.addDays(ws, -7)) && s.date < wsK);
 
+    const bw = BW();
+    // 容量诊断走滚动 7 天；本周计划完成度和 8 周吨位趋势仍按自然周
+    const rollFrom = util.dateKey(util.addDays(now, -6));
+    const rolling = all.filter(s => s.date >= rollFrom && s.date <= util.dateKey(now));
     const R = ADV.analyze({
-      weekSessions: week, prevWeekSessions: prev, allSessions: all,
-      schedule: DB.getSchedule(), profile: DB.getProfile(), bodyLog: DB.getBodyLog()
+      weekSessions: week, prevWeekSessions: prev, allSessions: all, rollingSessions: rolling,
+      schedule: DB.getSchedule(), profile: DB.getProfile(), bodyLog: DB.getBodyLog(), now: now
     });
 
     let totalTon = 0, totalSets = 0;
-    all.forEach(s => (s.entries || []).forEach(e => { totalTon += P.sessionVolume(e); totalSets += P.workingSets(e.sets).length; }));
+    all.forEach(s => { totalTon += sessionTon(s, bw); (s.entries || []).forEach(e => { totalSets += P.workingSets(e.sets).length; }); });
     const scoreText = R.score >= 90 ? '很稳' : R.score >= 75 ? '不错' : R.score >= 55 ? '有可优化的地方' : '需要调整';
 
     let out = '<div class="card score"><div class="between">' +
@@ -3127,7 +3473,8 @@ VIEWS.stats = {
       '<div class="tr"><div class="tiny">累计 ' + all.length + ' 练 · ' + totalSets + ' 组</div>' +
       '<div class="mono accent mt4">' + Math.round(totalTon) + ' kg</div>' +
       (R.avgRpe ? '<div class="tiny mt4">平均 RPE ' + R.avgRpe + '</div>' : '') + '</div></div>' +
-      '<div class="bar mt16"><i style="width:' + R.score + '%"></i></div></div>';
+      '<div class="bar mt16"><i style="width:' + R.score + '%"></i></div>' +
+      '<div class="tiny mt12">自重动作（引体、双杠、俯卧撑等）现在按「体重 × 动作系数 + 额外负重」折算计入吨位，历史数据已按同一口径重新统计，所以总吨位会比以前大。</div></div>';
 
     out += '<div class="tabs">' +
       [['advice', '优化建议'], ['volume', '肌群容量'], ['trend', '趋势 · PR']].map(x =>
@@ -3141,13 +3488,17 @@ VIEWS.stats = {
         '<div class="h3">' + esc(t.title) + '</div><div class="sub mt8">' + esc(t.text) + '</div></div>').join('');
       if (R.stalls.length) out += '<div class="sec">停滞中的动作</div><div class="card">' + R.stalls.map(s =>
         '<div class="li tap" data-act="detail" data-id="' + esc(s.id) + '"><div class="grow">' +
-        '<div class="h3">' + esc(s.name) + '</div><div class="tiny mt4">已记录 ' + s.sessions + ' 次 · 当前估算1RM ' + s.e1rm + 'kg</div></div>' +
+        '<div class="h3">' + esc(s.name) + '</div><div class="tiny mt4">已记录 ' + s.sessions + ' 次 · 跨 ' + s.spanDays + ' 天 · 当前 ' +
+          (s.unit === '秒' ? s.e1rm + ' 秒' : '估算1RM ' + s.e1rm + 'kg') + '</div></div>' +
         '<span class="mono danger">' + s.trendPct + '%</span></div>').join('') + '</div>';
     }
 
     if (p.tab === 'volume') {
       const shown = p.vf === 'all' ? R.volume : R.volume.filter(v => v.part === p.vf);
-      out += '<div class="tiny mb12" style="padding:0 4px">本周各肌群的有效组数。灰色区间是能产生增长的窗口（最小有效量 → 最大可恢复量），次要肌群按半组计。</div>' +
+      out += '<div class="tiny mb12" style="padding:0 4px">' +
+        '最近 7 天各肌群的有效组数（滚动窗口，不是「本周至今」—— 否则周一打开必然全是红的）。' +
+        '灰色区间是能产生增长的窗口（最小有效量 → 最大可恢复量），次要肌群按半组计。' +
+        (R.allowCritical ? '' : '周内窗口里混着上周的训练，容量结论只作参考，不会标红。') + '</div>' +
         '<div class="chiprow">' + [['all', '全部']].concat(EX.PARTS.map(x => [x.key, x.name])).map(x =>
           '<span class="chip s' + (p.vf === x[0] ? ' on' : '') + '" data-act="stVf" data-k="' + x[0] + '">' + x[1] + '</span>').join('') + '</div>' +
         '<div class="card">' + shown.map(v =>
@@ -3169,7 +3520,7 @@ VIEWS.stats = {
       for (let i = 7; i >= 0; i--) {
         const a = util.dateKey(util.addDays(ws, -7 * i)), b = util.dateKey(util.addDays(ws, -7 * i + 6));
         const ss = all.filter(s => s.date >= a && s.date <= b);
-        let ton = 0; ss.forEach(s => (s.entries || []).forEach(e => { ton += P.sessionVolume(e); }));
+        let ton = 0; ss.forEach(s => { ton += sessionTon(s, bw); });
         trend.push({ label: i === 0 ? '本周' : a.slice(5).replace('-', '/'), ton: Math.round(ton) });
       }
       const mx = Math.max(1, Math.max.apply(null, trend.map(t => t.ton)));
@@ -3177,21 +3528,32 @@ VIEWS.stats = {
         trend.map(t => '<div class="c"><span class="v">' + t.ton + '</span>' +
           '<div class="s" style="height:' + Math.max(t.ton > 0 ? 8 : 2, Math.round(t.ton / mx * 100)) + '%"></div>' +
           '<span class="l">' + t.label + '</span></div>').join('') +
-        '</div><div class="tiny mt12">吨位 = Σ(重量×次数)。周与周之间涨 5-10% 是可持续的节奏；连续两周下滑，多半是恢复没跟上。</div></div>';
+        '</div><div class="tiny mt12">吨位 = Σ(有效负荷×次数)，自重动作按体重折算计入；平板支撑这类按秒记录的动作不计吨位，只计组数。' +
+        '周与周之间涨 5-10% 是可持续的节奏；连续两周下滑，多半是恢复没跟上。</div></div>';
 
       const byEx = {};
       all.forEach(s => (s.entries || []).forEach(e => {
         (byEx[e.exerciseId] = byEx[e.exerciseId] || []).push({ date: s.date, sets: P.workingSets(e.sets) });
       }));
       const pr = Object.keys(byEx).map(id => {
-        const pb = P.personalBest(byEx[id]); const ex = EX.getExercise(id);
-        return { id: id, name: ex ? ex.name : id, w: pb.maxWeight, e: pb.maxE1RM, d: pb.pbDate, n: byEx[id].length };
-      }).filter(x => x.w > 0).sort((a, b) => b.e - a.e).slice(0, 8);
+        const ex = EX.getExercise(id);
+        const pb = P.personalBest(byEx[id], ex, bw);
+        return {
+          id: id, name: ex ? ex.name : id, d: pb.pbDate, n: byEx[id].length,
+          e: pb.maxE1RM, score: pb.maxE1RM || pb.maxUnit,
+          main: (ex && ex.unit === 'sec') ? pb.maxUnit + ' 秒'
+              : (ex && ex.bodyweight) ? (pb.maxExtra ? '负重 ' + pb.maxExtra + ' kg' : '纯自重 ' + pb.maxUnit + ' 次')
+              : pb.maxWeight + ' kg',
+          sub: (ex && ex.unit === 'sec') ? '最长一组'
+             : (ex && ex.bodyweight) ? '有效负荷 ' + pb.maxWeight + 'kg · 1RM ' + pb.maxE1RM
+             : '估算1RM ' + pb.maxE1RM
+        };
+      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
 
       out += '<div class="sec">个人纪录</div><div class="card">' + (pr.length ? pr.map(x =>
         '<div class="li tap" data-act="detail" data-id="' + esc(x.id) + '"><div class="grow">' +
         '<div class="h3">' + esc(x.name) + '</div><div class="tiny mt4">' + esc(x.d) + ' · 共练 ' + x.n + ' 次</div></div>' +
-        '<div class="tr"><div class="mono accent">' + x.w + ' kg</div><div class="tiny mt4">估算1RM ' + x.e + '</div></div></div>').join('')
+        '<div class="tr"><div class="mono accent">' + esc(x.main) + '</div><div class="tiny mt4">' + esc(x.sub) + '</div></div></div>').join('')
         : '<div class="empty"><div>还没有纪录</div><div class="tiny mt8">记满几次训练后这里会出现你的 PR</div></div>') + '</div>';
     }
     return out;
@@ -3473,7 +3835,8 @@ VIEWS.profile = {
     const pr = DB.getProfile();
     const tg = N.dailyTargets(pr);
     const all = DB.getSessions();
-    let ton = 0; all.forEach(s => (s.entries || []).forEach(e => { ton += P.sessionVolume(e); }));
+    const bw = BW();
+    let ton = 0; all.forEach(s => { ton += sessionTon(s, bw); });
     const bmi = pr.weight / Math.pow(pr.height / 100, 2);
     const bmiT = Math.round(bmi * 10) / 10 + '　' + (bmi < 18.5 ? '偏瘦' : bmi < 24 ? '正常' : bmi < 28 ? '偏重' : '肥胖');
     const rec = T.recommend(pr.trainDays, pr.experience);
@@ -3568,21 +3931,24 @@ VIEWS.history = {
     if (p.id) {
       const s = DB.getSession(p.id);
       if (!s) return '<div class="empty">记录不存在</div>';
+      const bw = BW();
       let ton = 0, sets = 0;
       const rows = (s.entries || []).map(en => {
         const ex = EX.getExercise(en.exerciseId);
         const ws = P.workingSets(en.sets);
-        const v = ws.reduce((a, x) => a + P.setVolume(x), 0);
+        const v = ws.reduce((a, x) => a + P.setVolume(x, ex, bw), 0);
         ton += v; sets += ws.length;
         return '<div class="card"><div class="between tap" data-act="detail" data-id="' + esc(en.exerciseId) + '">' +
           '<div class="grow"><div class="h3">' + esc(ex ? ex.name : en.exerciseId) + '</div>' +
           '<div class="tiny mt4">' + esc(ex ? ex.primary.map(m => EX.MUSCLES[m].name).join('·') : '') + '</div></div>' +
           '<div class="tr"><div class="mono accent">' + Math.round(v) + ' kg</div>' +
-          '<div class="tiny mt4">估算1RM ' + (Math.round(P.bestE1RM(en.sets) * 10) / 10) + '</div></div></div>' +
+          '<div class="tiny mt4">' + (ex && ex.unit === 'sec'
+              ? '最长 ' + Math.round(P.bestScore(en.sets, ex, bw)) + ' 秒'
+              : '估算1RM ' + (Math.round(P.bestE1RM(en.sets, ex, bw) * 10) / 10)) + '</div></div></div>' +
           '<div class="pills">' + en.sets.map(x =>
             '<span class="pill' + (x.warmup ? ' warm' : '') +
               (x.type === 'drop' ? ' drop' : '') + (x.type === 'failure' ? ' fail' : '') + '">' +
-            x.weight + '×' + x.reps +
+            esc(setText(x, ex)) +
             (x.type === 'drop' ? ' <span class="tiny">降</span>' : '') +
             (x.type === 'failure' ? ' <span class="tiny">力竭</span>' : '') +
             (x.rpe ? ' <span class="tiny">RPE ' + x.rpe + '</span>' : '') + '</span>').join('') + '</div>' +
@@ -3606,10 +3972,12 @@ VIEWS.history = {
 
     const all = DB.getSessions();
     if (!all.length) return '<div class="empty"><span class="ic">📖</span><div>还没有训练记录</div></div>';
+    const bwl = BW();
     const groups = {};
     all.forEach(s => {
-      let ton = 0, sets = 0;
-      (s.entries || []).forEach(e => { ton += P.sessionVolume(e); sets += P.workingSets(e.sets).length; });
+      let sets = 0;
+      const ton = sessionTon(s, bwl);
+      (s.entries || []).forEach(e => { sets += P.workingSets(e.sets).length; });
       (groups[s.date.slice(0, 7)] = groups[s.date.slice(0, 7)] || []).push({ s: s, ton: Math.round(ton), sets: sets });
     });
     return Object.keys(groups).sort().reverse().map(mo => {
@@ -3753,7 +4121,7 @@ const H = {
   applySug(d, p) {
     const i = +d.i, en = p.s.entries[i];
     const ex = EX.getExercise(en.exerciseId);
-    const sug = P.suggestNext(ex, DB.historyOf(en.exerciseId, 6));
+    const sug = P.suggestNext(ex, DB.historyOf(en.exerciseId, 6), { bodyWeight: BW() });
     en.sets.forEach((st, j) => {
       if (st.done) return;
       st.weight = sug.weight || st.weight;
@@ -3825,7 +4193,7 @@ const H = {
 
     const box = $('#sets-' + i);
     if (!box) { render(); return; }
-    box.insertAdjacentHTML('beforeend', setRowHTML(arr[arr.length - 1], i, arr.length - 1));
+    box.insertAdjacentHTML('beforeend', setRowHTML(arr[arr.length - 1], i, arr.length - 1, exOf(p.s.entries[i].exerciseId)));
     woPatchTotals(p);
   },
 
