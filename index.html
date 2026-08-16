@@ -173,7 +173,9 @@ body.resting .body{padding-bottom:calc(var(--safe-b) + 190px)}
 .sug.dl b{color:var(--warn)}
 .sug p{margin:4px 0 0;font-size:12px;color:var(--text-2);line-height:1.5}
 
-.sethead,.setrow{display:grid;grid-template-columns:32px 1fr 1fr 58px 42px 26px;gap:6px;align-items:center}
+/* 第 6 列是纯间隔：把删除的 × 和打勾的 ✓ 隔开，避免误触删掉已完成的组
+   （✓ 右边缘到 × 左边缘约 26px，原来只有 6px） */
+.sethead,.setrow{display:grid;grid-template-columns:30px 1fr 1fr 54px 42px 12px 28px;gap:7px;align-items:center}
 .sethead{padding:9px 0 4px;font-size:11px;color:var(--text-3);text-align:center}
 .setrow{padding:3px 0}
 .setno{text-align:center;font-size:13px;color:var(--text-3)}
@@ -190,6 +192,7 @@ body.resting .body{padding-bottom:calc(var(--safe-b) + 190px)}
   color:var(--text-3);font-size:17px;display:flex;align-items:center;justify-content:center}
 .ck.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .del{color:var(--text-3);font-size:19px;text-align:center}
+.delgap{pointer-events:none}
 
 .restbar{position:fixed;left:14px;right:14px;z-index:40;
   bottom:calc(var(--safe-b) + 68px);
@@ -1836,6 +1839,34 @@ function confirmDlg(title, text, okText, danger) {
   });
 }
 
+/**
+ * 多选一弹窗，返回 Promise<index|-1>。
+ * opts: [{ label, kind: 'pri'|'ghost'|'dgr' }]，第一个默认高亮。
+ * 用在「结束训练」这种选项不是二元、且每个选项后果不同的场景。
+ */
+function choiceDlg(title, text, opts) {
+  return new Promise(resolve => {
+    const m = document.createElement('div');
+    m.className = 'mask center';
+    m.innerHTML =
+      '<div class="dlg">' +
+        '<div class="h2">' + esc(title) + '</div>' +
+        (text ? '<div class="sub mt12">' + esc(text) + '</div>' : '') +
+        '<div class="col g10 mt20">' +
+          opts.map((o, i) =>
+            '<button class="btn ' + (o.kind || (i === 0 ? 'pri' : 'ghost')) + '" data-r="' + i + '">' +
+              esc(o.label) + '</button>').join('') +
+        '</div>' +
+      '</div>';
+    m.addEventListener('click', e => {
+      const b = e.target.closest('[data-r]');
+      if (b) { m.remove(); resolve(+b.dataset.r); }
+      else if (e.target === m) { m.remove(); resolve(-1); }
+    });
+    document.body.appendChild(m);
+  });
+}
+
 /** 文本输入弹窗，返回 Promise<string|null> */
 function promptDlg(title, value, placeholder) {
   return new Promise(resolve => {
@@ -1884,18 +1915,64 @@ function sheetPick(title, items) {
 }
 
 /* ---------------- 路由 ---------------- */
-function go(tab) { S.tab = tab; S.stack = []; render(); const sc = $('#scroller'); if (sc) sc.scrollTop = 0; }
-function push(view, p) { S.stack.push({ view: view, p: p || {} }); render(); }
-function pop() {
-  S.stack.pop();
-  render();
-}
 function top() { return S.stack.length ? S.stack[S.stack.length - 1] : null; }
 /** 当前活跃视图的局部状态：子页取栈顶，主 tab 取 tabP */
 function curP() { const t = top(); return t ? t.p : S.tabP[S.tab]; }
 
-function render() {
+function scrollNow() { const sc = $('#scroller'); return sc ? sc.scrollTop : 0; }
+
+/**
+ * 记录当前焦点，供全量重绘后还原。
+ * 训练页的输入框用 data-in/i/j 定位（重绘后 DOM 是新节点，但语义位置不变），
+ * 其余页面用 id。非输入元素不记录 —— 按钮失焦无所谓，且省得干扰 iOS 键盘。
+ */
+function captureFocus() {
+  const a = document.activeElement;
+  if (!a || ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(a.tagName) < 0) return null;
+  const d = a.dataset || {};
+  const sel = d.in
+    ? '[data-in="' + d.in + '"][data-i="' + d.i + '"][data-j="' + d.j + '"]'
+    : (a.id ? '#' + a.id : null);
+  if (!sel) return null;
+  let start = null, end = null;
+  try { start = a.selectionStart; end = a.selectionEnd; } catch (e) {}
+  return { sel: sel, start: start, end: end };
+}
+
+function restoreFocus(f) {
+  if (!f) return;
+  const el = document.querySelector(f.sel);
+  if (!el || el === document.activeElement) return;
+  try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+  if (f.start != null) { try { el.setSelectionRange(f.start, f.end); } catch (e) {} }
+}
+
+function go(tab) {
+  S.tab = tab; S.stack = [];
+  render({ scroll: 0 });
+}
+function push(view, p) {
+  const cur = curP(); if (cur) cur._scroll = scrollNow();   // 记住父页滚动位置
+  S.stack.push({ view: view, p: p || {} });
+  render({ scroll: 0 });
+}
+function pop() {
+  S.stack.pop();
+  const cur = curP();
+  render({ scroll: (cur && cur._scroll) || 0 });
+}
+
+/**
+ * 全量重绘。
+ * opts.scroll 给定时滚到该位置（导航用）；不给时保持重绘前的滚动位置和输入焦点。
+ * 注意：训练页的高频操作走 woPatch* 精准更新，根本不会走到这里。
+ */
+function render(opts) {
+  opts = opts || {};
   const app = $('#app');
+  const keepScroll = opts.scroll == null ? scrollNow() : opts.scroll;
+  const focus = opts.scroll == null ? captureFocus() : null;
+
   const t = top();
   let html;
   if (t) {
@@ -1908,6 +1985,11 @@ function render() {
   app.innerHTML = html;
   const V = t ? VIEWS[t.view] : VIEWS[S.tab];
   if (V.after) V.after(curP());
+
+  const sc = $('#scroller');
+  if (sc) sc.scrollTop = keepScroll;
+  restoreFocus(focus);
+  if (sc && sc.scrollTop !== keepScroll) sc.scrollTop = keepScroll;  // focus 可能把元素滚进视野，再压一次
 }
 
 function screenHTML(title, body, isSub, headAct, fab) {
@@ -2079,7 +2161,7 @@ VIEWS.workout = {
         '<div class="between" data-act="toggleOpen" data-i="' + i + '"><div class="grow">' +
           '<div class="row g8 wrap"><span class="h3">' + esc(ex.name) + '</span>' +
           '<span class="tag">' + esc((EX.EQUIPS.find(q => q.key === ex.equip) || {}).name || '') + '</span></div>' +
-          '<div class="tiny mt4">目标 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' 次 · 已完成 ' + done.length + ' 组 · ' + Math.round(ton) + ' kg</div>' +
+          '<div class="tiny mt4" data-sum="' + i + '">' + summaryText(ex, done.length, Math.round(ton)) + '</div>' +
         '</div><span class="muted" style="padding:0 4px">' + (open ? '⌃' : '⌄') + '</span></div>' +
 
         '<div class="sug' + (sug.action === 'deload' ? ' dl' : '') + '" data-act="applySug" data-i="' + i + '">' +
@@ -2090,18 +2172,8 @@ VIEWS.workout = {
         (hist[0] ? '<div class="tiny">上次　' + esc(hist[0].date.slice(5).replace('-', '/') + ' · ' + hist[0].sets.map(x => x.weight + '×' + x.reps).join('  ')) + '</div>' : '') +
         (pb.maxWeight ? '<div class="tiny">PB ' + pb.maxWeight + 'kg · 估算1RM ' + pb.maxE1RM + 'kg</div>' : '') +
 
-        '<div class="sethead"><span>组</span><span>重量kg</span><span>次数</span><span>RPE</span><span></span><span></span></div>' +
-        en.sets.map((st, j) =>
-          '<div class="setrow' + (st.done ? ' done' : '') + (st.warmup ? ' warm' : '') + '">' +
-            '<span class="setno" data-act="toggleWarm" data-i="' + i + '" data-j="' + j + '">' + (st.warmup ? '热' : (j + 1)) + '</span>' +
-            '<input class="setin" inputmode="decimal" value="' + esc(st.weight) + '" placeholder="—" data-in="w" data-i="' + i + '" data-j="' + j + '">' +
-            '<input class="setin" inputmode="numeric" value="' + esc(st.reps) + '" placeholder="—" data-in="r" data-i="' + i + '" data-j="' + j + '">' +
-            '<select class="rpe" data-in="rpe" data-i="' + i + '" data-j="' + j + '">' +
-              RPE_OPTS.map(v => '<option value="' + v + '"' + (st.rpe === v ? ' selected' : '') + '>' + (v ? v : '—') + '</option>').join('') +
-            '</select>' +
-            '<button class="ck' + (st.done ? ' on' : '') + '" data-act="toggleDone" data-i="' + i + '" data-j="' + j + '">✓</button>' +
-            '<button class="del" data-act="delSet" data-i="' + i + '" data-j="' + j + '">×</button>' +
-          '</div>').join('') +
+        '<div class="sethead"><span>组</span><span>重量kg</span><span>次数</span><span>RPE</span><span></span><span></span><span></span></div>' +
+        '<div class="sets" id="sets-' + i + '">' + setsHTML(en, i) + '</div>' +
 
         '<div class="row g6 mt12">' +
           '<button class="btn ghost xs grow" data-act="addSet" data-i="' + i + '">＋ 加一组</button>' +
@@ -2124,8 +2196,8 @@ VIEWS.workout = {
     return '<div class="card" style="padding:11px 14px"><div class="between">' +
         '<div><div class="tiny">已练</div><div class="h2 mono" id="wClock">00:00</div></div>' +
         '<div class="row g14">' +
-          '<div class="tc"><div class="h2 mono">' + totalSets + '</div><div class="tiny">组</div></div>' +
-          '<div class="tc"><div class="h2 mono accent">' + Math.round(totalTon) + '</div><div class="tiny">吨位kg</div></div>' +
+          '<div class="tc"><div class="h2 mono" id="woSets">' + totalSets + '</div><div class="tiny">组</div></div>' +
+          '<div class="tc"><div class="h2 mono accent" id="woTon">' + Math.round(totalTon) + '</div><div class="tiny">吨位kg</div></div>' +
         '</div></div></div>' +
       cards +
       (s.entries.length ? '' : '<div class="empty"><span class="ic">➕</span><div>这次训练还没有动作</div><div class="tiny mt8">点下面的「添加动作」开始</div></div>') +
@@ -2133,12 +2205,108 @@ VIEWS.workout = {
       '<button class="btn dgr mt12" data-act="cancelWo">放弃这次训练</button>';
   },
   fab(p) {
-    return '<button class="btn pri" data-act="finish" style="flex:1">完成训练 · ' + (p._sets || 0) + ' 组</button>';
+    return '<button class="btn pri" data-act="finish" style="flex:1">完成训练 · <span id="fabSets">' + (p._sets || 0) + '</span> 组</button>';
   },
   after(p) {
     startClock(p.s);
   }
 };
+
+/* ---------- 训练页精准 DOM 更新 ----------
+   全量重绘会重置滚动、抹掉输入焦点（iOS 上表现为键盘被收起）。
+   一次训练要打二三十个勾，所以这些高频操作全部只改受影响的那几个节点，不调 render()。
+   任何一个预期节点找不到时，一律回退到 render() 兜底，保证功能不会失效。      */
+
+function summaryText(ex, doneCount, ton) {
+  return '目标 ' + ex.repRange[0] + '-' + ex.repRange[1] + ' 次 · 已完成 ' + doneCount + ' 组 · ' + ton + ' kg';
+}
+
+function setRowHTML(st, i, j) {
+  return '<div class="setrow' + (st.done ? ' done' : '') + (st.warmup ? ' warm' : '') + '" data-row="' + i + '-' + j + '">' +
+    '<span class="setno" data-act="toggleWarm" data-i="' + i + '" data-j="' + j + '">' + (st.warmup ? '热' : (j + 1)) + '</span>' +
+    '<input class="setin" inputmode="decimal" value="' + esc(st.weight) + '" placeholder="—" data-in="w" data-i="' + i + '" data-j="' + j + '">' +
+    '<input class="setin" inputmode="numeric" value="' + esc(st.reps) + '" placeholder="—" data-in="r" data-i="' + i + '" data-j="' + j + '">' +
+    '<select class="rpe" data-in="rpe" data-i="' + i + '" data-j="' + j + '">' +
+      RPE_OPTS.map(v => '<option value="' + v + '"' + (st.rpe === v ? ' selected' : '') + '>' + (v ? v : '—') + '</option>').join('') +
+    '</select>' +
+    '<button class="ck' + (st.done ? ' on' : '') + '" data-act="toggleDone" data-i="' + i + '" data-j="' + j + '">✓</button>' +
+    '<span class="delgap"></span>' +
+    '<button class="del" data-act="delSet" data-i="' + i + '" data-j="' + j + '">×</button>' +
+  '</div>';
+}
+
+function setsHTML(en, i) { return en.sets.map((st, j) => setRowHTML(st, i, j)).join(''); }
+
+/**
+ * 按指定口径统计组数与吨位。
+ * includeUnticked=true 时，把「填了次数但没打勾」的正式组也算进来，
+ * 用于在结束训练的弹窗里如实展示两种选择各自的结果。
+ * 口径与 P.workingSets 一致：热身组永远不计，次数为空的组不计。
+ */
+function woTotalsIf(s, includeUnticked) {
+  let sets = 0, ton = 0;
+  (s.entries || []).forEach(en => (en.sets || []).forEach(x => {
+    if (x.warmup || !(x.reps > 0)) return;
+    if (!x.done && !includeUnticked) return;
+    sets++; ton += (parseFloat(x.weight) || 0) * (parseInt(x.reps, 10) || 0);
+  }));
+  return { sets: sets, ton: Math.round(ton) };
+}
+
+/** 有数据（填了次数）但没打勾的正式组 —— 这些就是老版本会被静默丢掉的组 */
+function woUnticked(s) {
+  const out = [];
+  (s.entries || []).forEach((en, i) => (en.sets || []).forEach((x, j) => {
+    if (!x.done && !x.warmup && x.reps > 0) out.push({ i: i, j: j, set: x });
+  }));
+  return out;
+}
+
+/** 重算总量并写回 p，返回每个动作的 {n, ton} */
+function woRecalc(p) {
+  let sets = 0, ton = 0;
+  const per = (p.s.entries || []).map(en => {
+    const ws = P.workingSets(en.sets);
+    const t = ws.reduce((a, x) => a + P.setVolume(x), 0);
+    sets += ws.length; ton += t;
+    return { n: ws.length, ton: Math.round(t) };
+  });
+  p._sets = sets; p._ton = Math.round(ton);
+  return per;
+}
+
+/** 只改顶部统计、完成按钮和每张卡片的那一行小字 */
+function woPatchTotals(p) {
+  const per = woRecalc(p);
+  const a = $('#woSets'); if (a) a.textContent = p._sets;
+  const b = $('#woTon');  if (b) b.textContent = p._ton;
+  const c = $('#fabSets'); if (c) c.textContent = p._sets;
+  per.forEach((x, i) => {
+    const el = $('[data-sum="' + i + '"]');
+    const ex = EX.getExercise(p.s.entries[i].exerciseId);
+    if (el && ex) el.textContent = summaryText(ex, x.n, x.ton);
+  });
+}
+
+/** 删组之后把剩下的行重新编号（不动 innerHTML，输入焦点不受影响） */
+function woRenumber(i, arr) {
+  const box = $('#sets-' + i); if (!box) return;
+  $$('.setrow', box).forEach((row, j) => {
+    row.dataset.row = i + '-' + j;
+    $$('[data-j]', row).forEach(el => { el.dataset.j = j; });
+    const no = row.querySelector('.setno');
+    if (no) no.textContent = arr[j].warmup ? '热' : (j + 1);
+  });
+}
+
+/** 只重建某个动作的组列表（热身组这种结构性变化用它，仍不碰其他卡片） */
+function woPatchSets(p, i) {
+  const box = $('#sets-' + i);
+  if (!box) { render(); return false; }
+  box.innerHTML = setsHTML(p.s.entries[i], i);
+  woPatchTotals(p);
+  return true;
+}
 
 function startClock(s) {
   if (S.clock) clearInterval(S.clock);
@@ -2248,7 +2416,8 @@ VIEWS.picker = {
   },
   after(p) {
     const el = $('#pkKw');
-    if (el) el.oninput = e => { p.kw = e.target.value; render(); setTimeout(() => { const i = $('#pkKw'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); };
+    // 焦点和光标由 render() 统一恢复，这里不用再手动 focus（否则会重复触发一次聚焦）
+    if (el) el.oninput = e => { p.kw = e.target.value; render(); };
   }
 };
 
@@ -2887,44 +3056,101 @@ const H = {
   },
 
   toggleOpen(d, p) { p.open = p.open === +d.i ? -1 : +d.i; render(); },
+
   applySug(d, p) {
     const i = +d.i, en = p.s.entries[i];
     const ex = EX.getExercise(en.exerciseId);
     const sug = P.suggestNext(ex, DB.historyOf(en.exerciseId, 6));
-    en.sets.forEach(st => { if (!st.done) { st.weight = sug.weight || st.weight; st.reps = sug.reps || st.reps; } });
-    save(p); toast('已套用建议');
+    en.sets.forEach((st, j) => {
+      if (st.done) return;
+      st.weight = sug.weight || st.weight;
+      st.reps = sug.reps || st.reps;
+      const row = $('.setrow[data-row="' + i + '-' + j + '"]');
+      if (!row) return;
+      const w = row.querySelector('[data-in="w"]'); if (w) w.value = st.weight;
+      const r = row.querySelector('[data-in="r"]'); if (r) r.value = st.reps;
+    });
+    DB.setActive(p.s);
+    woPatchTotals(p);
+    toast('已套用建议');
   },
+
   toggleDone(d, p) {
-    const st = p.s.entries[+d.i].sets[+d.j];
+    const i = +d.i, j = +d.j;
+    const st = p.s.entries[i].sets[j];
     if (!st.done) {
       if (!st.reps) { toast('先填次数'); return; }
       st.done = true; vibrate(14);
-      const ex = EX.getExercise(p.s.entries[+d.i].exerciseId);
+      const ex = EX.getExercise(p.s.entries[i].exerciseId);
       const base = DB.getProfile().restTimer || 120;
       startRest(ex && ex.type === 'compound' ? base + 60 : base);
     } else st.done = false;
-    save(p);
+    DB.setActive(p.s);
+
+    const row = $('.setrow[data-row="' + i + '-' + j + '"]');
+    if (!row) { render(); return; }
+    row.classList.toggle('done', st.done);
+    const ck = row.querySelector('.ck');
+    if (ck) ck.classList.toggle('on', st.done);
+    woPatchTotals(p);
   },
-  toggleWarm(d, p) { const st = p.s.entries[+d.i].sets[+d.j]; st.warmup = !st.warmup; save(p); },
+
+  toggleWarm(d, p) {
+    const i = +d.i, j = +d.j;
+    const st = p.s.entries[i].sets[j];
+    st.warmup = !st.warmup;
+    DB.setActive(p.s);
+
+    const row = $('.setrow[data-row="' + i + '-' + j + '"]');
+    if (!row) { render(); return; }
+    row.classList.toggle('warm', st.warmup);
+    const no = row.querySelector('.setno');
+    if (no) no.textContent = st.warmup ? '热' : (j + 1);
+    woPatchTotals(p);
+  },
+
   addSet(d, p) {
-    const arr = p.s.entries[+d.i].sets, last = arr[arr.length - 1];
+    const i = +d.i, arr = p.s.entries[i].sets, last = arr[arr.length - 1];
     arr.push(last ? { weight: last.weight, reps: last.reps, rpe: 0, done: false, warmup: false }
                   : { weight: '', reps: '', rpe: 0, done: false, warmup: false });
-    save(p);
+    DB.setActive(p.s);
+
+    const box = $('#sets-' + i);
+    if (!box) { render(); return; }
+    box.insertAdjacentHTML('beforeend', setRowHTML(arr[arr.length - 1], i, arr.length - 1));
+    woPatchTotals(p);
   },
-  delSet(d, p) {
-    const arr = p.s.entries[+d.i].sets;
+
+  async delSet(d, p) {
+    const i = +d.i, j = +d.j, arr = p.s.entries[i].sets;
     if (arr.length <= 1) { toast('至少保留一组'); return; }
-    arr.splice(+d.j, 1); save(p);
+    const st = arr[j];
+    // 已经打过勾的是有效记录，误删代价大 —— 二次确认。
+    // 没打勾的空组保持一点即删，不打断记录节奏。
+    if (st && st.done) {
+      const what = (st.weight ? st.weight + 'kg × ' : '') + (st.reps || 0) + ' 次';
+      if (!await confirmDlg('删除这一组？', '第 ' + (j + 1) + ' 组（' + what + '）已经打勾完成，删掉就没了。', '删除', true)) return;
+    }
+    arr.splice(j, 1);
+    DB.setActive(p.s);
+
+    const box = $('#sets-' + i);
+    const row = box && box.querySelector('.setrow[data-row="' + i + '-' + j + '"]');
+    if (!box || !row) { render(); return; }
+    row.remove();
+    woRenumber(i, arr);
+    woPatchTotals(p);
   },
+
   warmup(d, p) {
-    const en = p.s.entries[+d.i], ex = EX.getExercise(en.exerciseId);
+    const i = +d.i, en = p.s.entries[i], ex = EX.getExercise(en.exerciseId);
     if (en.sets.some(x => x.warmup)) { toast('已经有热身组了'); return; }
     const work = en.sets.find(x => x.weight) || {};
     const plan = P.warmupPlan(parseFloat(work.weight) || 0, ex && ex.type === 'compound');
     if (!plan.length) { toast('先填一个工作重量'); return; }
     en.sets = plan.map(w => ({ weight: w.weight, reps: w.reps, rpe: 0, done: false, warmup: true })).concat(en.sets);
-    save(p);
+    DB.setActive(p.s);
+    woPatchSets(p, i);   // 结构变了，但只重建这一张卡片的组列表
   },
   plates(d, p) {
     const en = p.s.entries[+d.i], ex = EX.getExercise(en.exerciseId);
@@ -2966,14 +3192,37 @@ const H = {
   },
   async finish(d, p) {
     const s = p.s;
-    let done = 0; s.entries.forEach(e => { done += P.workingSets(e.sets).length; });
-    if (!done) { toast('还没有完成任何一组'); return; }
-    if (!await confirmDlg('结束训练', '共完成 ' + done + ' 组，总吨位 ' + (p._ton || 0) + ' kg。', '保存')) return;
+    const pending = woUnticked(s);                 // 填了数据但没打勾的组
+    const ticked = woTotalsIf(s, false);
+    const withAll = woTotalsIf(s, true);
+
+    if (!ticked.sets && !pending.length) { toast('还没有完成任何一组'); return; }
+
+    let markAll = false;
+    if (pending.length) {
+      // 有数据没打勾 —— 老版本会直接丢掉且不告诉用户，这里必须让用户自己选
+      const r = await choiceDlg(
+        '结束训练',
+        '这次训练有 ' + pending.length + ' 组填了数据但没打勾。选「只保存打了勾的」会丢掉这些组。',
+        [
+          { label: '全部算完成并保存 · ' + withAll.sets + ' 组 ' + withAll.ton + ' kg', kind: 'pri' },
+          { label: '只保存打了勾的 · ' + ticked.sets + ' 组 ' + ticked.ton + ' kg', kind: 'ghost' },
+          { label: '返回检查', kind: 'ghost' }
+        ]
+      );
+      if (r !== 0 && r !== 1) return;               // 返回检查 / 点遮罩关闭
+      markAll = (r === 0);
+      if (!markAll && !ticked.sets) { toast('那样就一组都不会保存了'); return; }
+      if (markAll) pending.forEach(x => { x.set.done = true; });
+    } else {
+      if (!await confirmDlg('结束训练', '共完成 ' + ticked.sets + ' 组，总吨位 ' + ticked.ton + ' kg。', '保存')) return;
+    }
+
     s.endTime = Date.now();
     s.entries = s.entries.map(en => Object.assign({}, en, { sets: en.sets.filter(x => x.done) }))
                          .filter(en => en.sets.length > 0);
     DB.saveSession(s); DB.clearActive(); stopRest();
-    toast('已保存'); pop();
+    toast('已保存 ' + (markAll ? withAll.sets : ticked.sets) + ' 组'); pop();
   },
   'rest+': () => { if (S.restTimer) { S.restLeft += 30; S.restTotal = Math.max(S.restTotal, S.restLeft); } },
   'rest0': () => stopRest(),
@@ -3126,6 +3375,23 @@ function openWorkout(planId, dayKey) {
 }
 
 /* ---------------- 绑定 ---------------- */
+
+/**
+ * 关键：不让按钮抢走输入框的焦点。
+ * 浏览器默认在 mousedown 时把焦点转移到被点的元素上 —— 在 iOS 上这会立刻收起键盘。
+ * 训练时经常是「一只手在输入重量，另一只手去点别的组的 ✓」，
+ * 所以只要当前焦点在输入框，就阻止 data-act 元素（按钮/图标，本来也不需要焦点）
+ * 的默认聚焦行为。click 事件不受影响，照常触发。
+ * 只在 mousedown 上做，不碰 touchstart —— 在 touchstart 上 preventDefault 会连页面滚动一起挡掉。
+ */
+document.addEventListener('mousedown', e => {
+  const a = document.activeElement;
+  if (!a || ['INPUT', 'TEXTAREA'].indexOf(a.tagName) < 0) return;
+  const el = e.target.closest('[data-act]');
+  if (!el || ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(el.tagName) >= 0) return;
+  e.preventDefault();
+});
+
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
